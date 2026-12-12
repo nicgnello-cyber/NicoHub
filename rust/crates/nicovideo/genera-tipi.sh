@@ -37,6 +37,20 @@ opachi='AV(Class|CodecInternal|HWAccel|Program|StreamGroup|InputFormat|OutputFor
 printf '#include <%s>\n' libavformat/avformat.h libavcodec/avcodec.h libavutil/avutil.h \
     libavutil/channel_layout.h libavutil/pixdesc.h libavutil/hwcontext.h libavutil/mastering_display_metadata.h \
     libswresample/swresample.h libswscale/swscale.h > /tmp/nicovideo-ffmpeg.h
+# Toglie il controllo delle misure di bindgen dalla struttura $1: fatto su
+# Linux, non vale dove la struttura e' diversa. AVIOContext ha un unsigned
+# long (checksum), di 64 bit su Linux e macOS e di 32 su Windows: c_ulong in
+# Rust cambia allo stesso modo, e le misure le controlla ffmpeg.rs per tutti.
+senza_misure() {
+    awk -v nome="$1" '
+        $0 ~ "^pub struct " nome " \\{" { dentro = 1 }
+        dentro && /^}/ { dentro = 0; dopo = 1; print; next }
+        dopo && /^#\[allow\(clippy::unnecessary_operation/ { next }
+        dopo && /^const _: \(\) = \{/ { salta = 1; next }
+        salta { if (/^};/) { salta = 0; dopo = 0 } next }
+        { print }
+    '
+}
 comuni=(--rust-edition 2024 --rust-target 1.85 --no-doc-comments --no-prepend-enum-name --constified-enum-module '.*')
 {
     echo "//! Generato da genera-tipi.sh con bindgen, dagli header di FFmpeg 9.1: non"
@@ -46,7 +60,7 @@ comuni=(--rust-edition 2024 --rust-target 1.85 --no-doc-comments --no-prepend-en
         --allowlist-type "$tipi|$opachi" \
         --allowlist-var 'AVSEEK_FLAG_.*|AV_TIME_BASE|AV_PIX_FMT_FLAG_.*|AV_LOG_.*|FF_THREAD_.*|SWS_BILINEAR|AV_NUM_DATA_POINTERS|AV_FRAME_FLAG_.*|AV_PKT_FLAG_.*|AV_DISPOSITION_.*|AVSEEK_SIZE|AVSEEK_FORCE|AVFMT_FLAG_.*|AVIO_FLAG_.*|AVIO_SEEKABLE_.*' \
         --opaque-type "$opachi" --default-macro-constant-type signed \
-        -- -I"$include"
+        -- -I"$include" | senza_misure AVIOContext
     for lib in Avutil Avcodec Avformat Swresample Swscale; do
         echo
         bindgen /tmp/nicovideo-ffmpeg.h "${comuni[@]}" \

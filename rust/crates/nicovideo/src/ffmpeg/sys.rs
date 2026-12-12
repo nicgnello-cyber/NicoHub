@@ -1482,43 +1482,6 @@ pub struct AVIOContext {
     pub bytes_read: i64,
     pub bytes_written: i64,
 }
-#[allow(clippy::unnecessary_operation, clippy::identity_op)]
-const _: () = {
-    ["Size of AVIOContext"][::std::mem::size_of::<AVIOContext>() - 208usize];
-    ["Alignment of AVIOContext"][::std::mem::align_of::<AVIOContext>() - 8usize];
-    ["Offset of field: AVIOContext::av_class"][::std::mem::offset_of!(AVIOContext, av_class) - 0usize];
-    ["Offset of field: AVIOContext::buffer"][::std::mem::offset_of!(AVIOContext, buffer) - 8usize];
-    ["Offset of field: AVIOContext::buffer_size"][::std::mem::offset_of!(AVIOContext, buffer_size) - 16usize];
-    ["Offset of field: AVIOContext::buf_ptr"][::std::mem::offset_of!(AVIOContext, buf_ptr) - 24usize];
-    ["Offset of field: AVIOContext::buf_end"][::std::mem::offset_of!(AVIOContext, buf_end) - 32usize];
-    ["Offset of field: AVIOContext::opaque"][::std::mem::offset_of!(AVIOContext, opaque) - 40usize];
-    ["Offset of field: AVIOContext::read_packet"][::std::mem::offset_of!(AVIOContext, read_packet) - 48usize];
-    ["Offset of field: AVIOContext::write_packet"][::std::mem::offset_of!(AVIOContext, write_packet) - 56usize];
-    ["Offset of field: AVIOContext::seek"][::std::mem::offset_of!(AVIOContext, seek) - 64usize];
-    ["Offset of field: AVIOContext::pos"][::std::mem::offset_of!(AVIOContext, pos) - 72usize];
-    ["Offset of field: AVIOContext::eof_reached"][::std::mem::offset_of!(AVIOContext, eof_reached) - 80usize];
-    ["Offset of field: AVIOContext::error"][::std::mem::offset_of!(AVIOContext, error) - 84usize];
-    ["Offset of field: AVIOContext::write_flag"][::std::mem::offset_of!(AVIOContext, write_flag) - 88usize];
-    ["Offset of field: AVIOContext::max_packet_size"][::std::mem::offset_of!(AVIOContext, max_packet_size) - 92usize];
-    ["Offset of field: AVIOContext::min_packet_size"][::std::mem::offset_of!(AVIOContext, min_packet_size) - 96usize];
-    ["Offset of field: AVIOContext::checksum"][::std::mem::offset_of!(AVIOContext, checksum) - 104usize];
-    ["Offset of field: AVIOContext::checksum_ptr"][::std::mem::offset_of!(AVIOContext, checksum_ptr) - 112usize];
-    ["Offset of field: AVIOContext::update_checksum"][::std::mem::offset_of!(AVIOContext, update_checksum) - 120usize];
-    ["Offset of field: AVIOContext::read_pause"][::std::mem::offset_of!(AVIOContext, read_pause) - 128usize];
-    ["Offset of field: AVIOContext::read_seek"][::std::mem::offset_of!(AVIOContext, read_seek) - 136usize];
-    ["Offset of field: AVIOContext::seekable"][::std::mem::offset_of!(AVIOContext, seekable) - 144usize];
-    ["Offset of field: AVIOContext::direct"][::std::mem::offset_of!(AVIOContext, direct) - 148usize];
-    ["Offset of field: AVIOContext::protocol_whitelist"]
-        [::std::mem::offset_of!(AVIOContext, protocol_whitelist) - 152usize];
-    ["Offset of field: AVIOContext::protocol_blacklist"]
-        [::std::mem::offset_of!(AVIOContext, protocol_blacklist) - 160usize];
-    ["Offset of field: AVIOContext::write_data_type"][::std::mem::offset_of!(AVIOContext, write_data_type) - 168usize];
-    ["Offset of field: AVIOContext::ignore_boundary_point"]
-        [::std::mem::offset_of!(AVIOContext, ignore_boundary_point) - 176usize];
-    ["Offset of field: AVIOContext::buf_ptr_max"][::std::mem::offset_of!(AVIOContext, buf_ptr_max) - 184usize];
-    ["Offset of field: AVIOContext::bytes_read"][::std::mem::offset_of!(AVIOContext, bytes_read) - 192usize];
-    ["Offset of field: AVIOContext::bytes_written"][::std::mem::offset_of!(AVIOContext, bytes_written) - 200usize];
-};
 pub mod AVFrameSideDataType {
     pub type Type = ::std::os::raw::c_uint;
     pub const AV_FRAME_DATA_PANSCAN: Type = 0;

@@ -171,6 +171,19 @@ pub fn error_text(ff: &Ffmpeg, code: i32) -> String {
     }
 }
 
+// AVIOContext ha un unsigned long (checksum): 64 bit su Linux e macOS, 32 su
+// Windows. c_ulong cambia allo stesso modo, ma il controllo delle misure di
+// bindgen e' fatto su Linux, e genera-tipi.sh lo toglie: lo si fa qui, per
+// tutti e due, almeno sui campi che NicoVideo tocca (rete.rs).
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    let windows = cfg!(windows);
+    assert!(size_of::<AVIOContext>() == if windows { 200 } else { 208 });
+    assert!(offset_of!(AVIOContext, buffer) == 8 && offset_of!(AVIOContext, opaque) == 40);
+    assert!(offset_of!(AVIOContext, seekable) == if windows { 136 } else { 144 });
+};
+
 /// La fine del file (AVERROR_EOF, una macro: non sta nei tipi).
 pub const AVERROR_EOF: i32 = -(i32::from_le_bytes(*b"EOF "));
 
