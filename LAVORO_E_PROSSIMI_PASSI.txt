@@ -1333,7 +1333,8 @@ Il capitolo 7 ne tiene la memoria e i numeri.
           non c'e' o finisce prima.
         - La scheda video (schermo.rs, WGSL): i piani YUV in texture (a 16 bit
           sopra gli 8, se la scheda le ha), in RGB con BT.601, 709 o 2020,
-          valori da TV o pieni; bilineare. I formati rari li converte swscale.
+          valori da TV o pieni; bilineare (poi bicubico, sotto). I formati
+          rari li converte swscale.
         - I controlli (ui.rs): la barra in basso (avanti/pausa, il tempo, la
           barra del tempo con il punto sotto il mouse, il volume, lo schermo
           intero), il titolo in alto; spariscono guardando col mouse fermo,
@@ -1405,7 +1406,30 @@ Il capitolo 7 ne tiene la memoria e i numeri.
           lettore del sistema).
         - [ ] Windows: NicoVideo fra le app di "Apri con" (le chiavi in
           HKCU\Software\Classes, da NicoHub quando la installa).
-        - [ ] HDR verso SDR, deinterlacciamento, ridimensionamento migliore.
+        - [x] HDR verso SDR (luce.rs): PQ (HDR10) e HLG, con la luce
+          massima del video (MaxCLL, se no quella dello schermo su cui e'
+          stato fatto, se no 1000 nit). Sulla scheda video: la curva del
+          video in nit (HLG: la gamma 1,2 di uno schermo da 1000), i
+          primari della BT.2020 in quelli della BT.709, le luci forti
+          compresse con la curva della BT.2390 sul canale piu' alto (il
+          colore resta quello), il bianco a 203 nit (BT.2408). Lo stesso
+          conto c'e' in Rust: le prove, e il probe che confronta la scheda
+          col processore sui fotogrammi veri (al piu' 3 passi su 255). Uno
+          schermo HDR vero (scrivere in nit con la superficie a 16 bit) e'
+          un passo dopo: wgpu non dice ancora lo spazio dei colori.
+        - [x] Il deinterlacciamento: un fotogramma interlacciato (la TV, i
+          DVD) si mostra una meta' alla volta, a meta' del suo tempo l'una
+          dall'altra (25i diventa 50 immagini al secondo, come il "Bob" di
+          VLC e mpv): le righe della meta', quelle dell'altra a meta' strada
+          fra le vicine (anche per i colori). Gli stessi dati, senza copie
+          (av_frame_ref). Niente yadif: vorrebbe i fotogrammi prima e dopo.
+        - [x] Il ridimensionamento: ingrandendo, la luminosita' col bicubico
+          di Catmull-Rom (nove campioni bilineari, come mpv); rimpicciolendo
+          di oltre una volta e mezza, la media di quattro campioni sparsi
+          sul pixel (niente sfarfallio dei dettagli fini).
+        - [x] I salti: dopo un salto (e all'inizio) il video riparte da un
+          fotogramma chiave (al piu' 100 pacchetti saltati): le registrazioni
+          della TV che cominciano a meta' non mostrano fotogrammi rovinati.
         - [ ] I flussi di rete (http, https, HLS).
         La copia dalla scheda in memoria costa qualcosa: piu' avanti si puo'
         dare alla finestra direttamente la texture della scheda (D3D11 e

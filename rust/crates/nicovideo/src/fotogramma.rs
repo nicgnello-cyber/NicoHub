@@ -7,13 +7,25 @@
 //! I piani sono tre (Y, U, V), uno solo (in bianco e nero) o due: Y, e U e V
 //! alternati in un piano solo, come li da' la decodifica sulla scheda video
 //! (NV12; P010 sopra gli 8 bit, con i 10 bit in cima ai 16).
+//!
+//! Con il fotogramma viaggiano la sua luce (HDR o no: luce.rs) e, se e'
+//! interlacciato (la TV, i DVD), quale delle sue due meta' mostrare: le righe
+//! pari e le dispari sono state riprese in due momenti diversi, e si
+//! mostrano una dopo l'altra, ognuna a tutta altezza.
 
 use std::ptr;
 
-use rav1d::include::dav1d::headers::{DAV1D_PIXEL_LAYOUT_I400, DAV1D_PIXEL_LAYOUT_I420, DAV1D_PIXEL_LAYOUT_I422};
+use rav1d::include::dav1d::headers::{
+    DAV1D_COLOR_PRI_BT2020, DAV1D_PIXEL_LAYOUT_I400, DAV1D_PIXEL_LAYOUT_I420, DAV1D_PIXEL_LAYOUT_I422, DAV1D_TRC_HLG,
+    DAV1D_TRC_SMPTE2084,
+};
 
 use crate::av1::Av1Picture;
-use crate::ffmpeg::{self, AVColorRange, AVColorSpace, AVPixelFormat, Ffmpeg};
+use crate::ffmpeg::{
+    self, AVColorPrimaries, AVColorRange, AVColorSpace, AVColorTransferCharacteristic, AVFrameSideDataType,
+    AVPixelFormat, Ffmpeg,
+};
+use crate::luce::{Light, Transfer};
 use crate::media::Frame;
 
 /// swscale: bilineare (SWS_BILINEAR, ora un enum: non sta nei tipi).
@@ -39,6 +51,24 @@ pub struct Color {
     pub bits: u8,
 }
 
+/// Una delle due meta' di un fotogramma interlacciato.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    /// Le righe pari (la prima, la terza...).
+    Top,
+    /// Le righe dispari.
+    Bottom,
+}
+
+impl Field {
+    pub fn other(self) -> Field {
+        match self {
+            Field::Top => Field::Bottom,
+            Field::Bottom => Field::Top,
+        }
+    }
+}
+
 /// Un piano: i suoi byte, riga per riga.
 #[derive(Clone, Copy, Debug)]
 pub struct Plane<'a> {
@@ -51,6 +81,13 @@ pub struct Plane<'a> {
     pub height: u32,
     /// Campioni per punto: 1, o 2 (U e V alternati).
     pub components: u8,
+}
+
+impl Plane<'_> {
+    /// Larghezza e altezza, in punti.
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
 }
 
 /// Come stanno i campioni nei piani di un formato.
@@ -93,6 +130,9 @@ pub struct Picture {
     /// Di quanti bit sta spostato in su ogni campione (P010: 6).
     pub shift: u8,
     pub color: Color,
+    pub light: Light,
+    /// Interlacciato: la meta' da mostrare (prima quella ripresa prima).
+    pub field: Option<Field>,
     data: Data,
     strides: [usize; 3],
 }
@@ -111,6 +151,17 @@ impl Picture {
         let sar = raw.sample_aspect_ratio;
         let sar = if sar.num > 0 && sar.den > 0 { sar.num as f64 / sar.den as f64 } else { 1.0 };
         let aspect = width as f64 * sar / height as f64;
+        // SAFETY: fotogramma decodificato, con i suoi dati accanto
+        let peak = unsafe { peak(ff, frame.ptr) };
+        let transfer = match raw.color_trc {
+            AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084 => Transfer::Pq,
+            AVColorTransferCharacteristic::AVCOL_TRC_ARIB_STD_B67 => Transfer::Hlg,
+            _ => Transfer::Sdr,
+        };
+        let light = Light::new(transfer, raw.color_primaries == AVColorPrimaries::AVCOL_PRI_BT2020, peak);
+        let top = raw.flags & ffmpeg::AV_FRAME_FLAG_TOP_FIELD_FIRST != 0;
+        let field =
+            (raw.flags & ffmpeg::AV_FRAME_FLAG_INTERLACED != 0).then_some(if top { Field::Top } else { Field::Bottom });
         if let Some(layout) = layout(ff, raw.format) {
             let planes = layout.planes;
             let strides = [0, 1, 2].map(|i| if i < planes { raw.linesize[i].max(0) as usize } else { 0 });
@@ -126,6 +177,8 @@ impl Picture {
                     bytes: if layout.bits + layout.shift > 8 { 2 } else { 1 },
                     shift: layout.shift,
                     color: Color { bits: layout.bits, ..color },
+                    light,
+                    field,
                     data: Data::Av(frame),
                     strides,
                 });
@@ -143,6 +196,8 @@ impl Picture {
             bytes: 1,
             shift: 0,
             color: Color { bits: 8, ..color },
+            light,
+            field,
             data: Data::Owned(planes),
             strides,
         })
@@ -171,6 +226,18 @@ impl Picture {
         let bits = p.p.bpc as u8;
         // i codici delle matrici di AV1 sono quelli di FFmpeg (H.273)
         let color = color(seq.mtrx as AVColorSpace::Type, seq.color_range != 0, height);
+        let transfer = match seq.trc {
+            DAV1D_TRC_SMPTE2084 => Transfer::Pq,
+            DAV1D_TRC_HLG => Transfer::Hlg,
+            _ => Transfer::Sdr,
+        };
+        // SAFETY: i dati sulla luce, se ci sono, vivono quanto l'immagine
+        let peak = unsafe {
+            p.content_light.map(|c| c.as_ref().max_content_light_level as f32).filter(|&n| n > 0.0).or_else(|| {
+                // in punto fisso, 24.8
+                p.mastering_display.map(|m| m.as_ref().max_luminance as f32 / 256.0)
+            })
+        };
         Ok(Picture {
             time,
             width,
@@ -181,9 +248,24 @@ impl Picture {
             bytes: if bits > 8 { 2 } else { 1 },
             shift: 0,
             color: Color { bits, ..color },
+            light: Light::new(transfer, seq.pri == DAV1D_COLOR_PRI_BT2020, peak),
+            // l'AV1 non e' mai interlacciato
+            field: None,
             strides: [luma as usize, chroma.max(0) as usize, chroma.max(0) as usize],
             data: Data::Av1(pic),
         })
+    }
+
+    /// L'altra meta' dello stesso fotogramma interlacciato, da mostrare al
+    /// secondo `time` (gli stessi dati, senza copie).
+    pub fn second_field(&self, time: f64) -> Option<Picture> {
+        let field = self.field?.other();
+        let data = match &self.data {
+            Data::Av(frame) => Data::Av(frame.share().ok()?),
+            Data::Owned(planes) => Data::Owned(planes.clone()),
+            Data::Av1(_) => return None,
+        };
+        Some(Picture { time, field: Some(field), data, ..*self })
     }
 
     /// U e V alternati in un piano solo (NV12, P010).
@@ -261,6 +343,32 @@ fn layout(ff: &Ffmpeg, format: i32) -> Option<Layout> {
         bits: y.depth as u8,
         shift: y.shift as u8,
     })
+}
+
+/// La luce massima che dice il fotogramma, in nit: MaxCLL (la luce del pixel
+/// piu' chiaro di tutto il video), o se no quella dello schermo su cui e'
+/// stato fatto.
+///
+/// # Safety
+/// `frame` e' un fotogramma valido.
+unsafe fn peak(ff: &Ffmpeg, frame: *const ffmpeg::AVFrame) -> Option<f32> {
+    use AVFrameSideDataType::*;
+    // SAFETY: dati accanto al fotogramma, della misura che dicono
+    unsafe {
+        let side = |kind| ff.util.av_frame_get_side_data(frame, kind).as_ref().filter(|d| !d.data.is_null());
+        let light = side(AV_FRAME_DATA_CONTENT_LIGHT_LEVEL)
+            .filter(|d| d.size >= size_of::<ffmpeg::AVContentLightMetadata>())
+            .map(|d| (*d.data.cast::<ffmpeg::AVContentLightMetadata>()).MaxCLL)
+            .filter(|&n| n > 0);
+        if let Some(nits) = light {
+            return Some(nits as f32);
+        }
+        let display = side(AV_FRAME_DATA_MASTERING_DISPLAY_METADATA)
+            .filter(|d| d.size >= size_of::<ffmpeg::AVMasteringDisplayMetadata>())?;
+        let m = &*display.data.cast::<ffmpeg::AVMasteringDisplayMetadata>();
+        (m.has_luminance != 0 && m.max_luminance.den > 0)
+            .then(|| m.max_luminance.num as f32 / m.max_luminance.den as f32)
+    }
 }
 
 /// I vecchi formati "J" (yuvj420p, del JPEG) sono sempre a valori pieni.
@@ -491,6 +599,41 @@ mod tests {
         let planes = scaler.convert_yuv420(ff, frame.raw(), 160, 90).unwrap();
         assert_eq!(planes.each_ref().map(|p| p.len()), [160 * 90, 80 * 45, 80 * 45]);
         assert!(planes[0].iter().any(|&v| v > 100), "c'e' l'immagine");
+    }
+
+    #[test]
+    fn la_luce_dei_video_hdr() {
+        let Some(ff) = crate::ffmpeg::tests::ffmpeg() else { return };
+        let mut scaler = Scaler::new(ff);
+        let mut light = |name| {
+            let (frame, time) = first(ff, name);
+            Picture::new(ff, frame, time, &mut scaler).unwrap().light
+        };
+        // HDR10: la curva PQ, i colori della BT.2020 e la luce massima
+        // (MaxCLL) che accompagna il fotogramma
+        assert_eq!(light("prova-pq.mkv"), Light { transfer: Transfer::Pq, wide: true, peak: Some(1000.0) });
+        assert_eq!(light("prova-hlg.mkv"), Light { transfer: Transfer::Hlg, wide: true, peak: None });
+        assert!(light("prova-sdr.mkv").plain(), "10 bit, ma normale");
+        assert!(light("prova.mp4").plain());
+    }
+
+    #[test]
+    fn le_due_meta_dei_fotogrammi_interlacciati() {
+        let Some(ff) = crate::ffmpeg::tests::ffmpeg() else { return };
+        let mut scaler = Scaler::new(ff);
+        let (frame, time) = first(ff, "prova-interlacciato.mkv");
+        let p = Picture::new(ff, frame, time, &mut scaler).unwrap();
+        assert_eq!(p.field, Some(Field::Top), "prima le righe pari");
+        let second = p.second_field(time + 0.02).unwrap();
+        assert_eq!((second.field, second.time), (Some(Field::Bottom), time + 0.02));
+        // gli stessi dati, senza copie
+        assert_eq!(second.plane(0).data.as_ptr(), p.plane(0).data.as_ptr());
+        assert_eq!((second.width, second.height, second.color), (p.width, p.height, p.color));
+        // un video normale si mostra tutto, una volta sola
+        let (frame, time) = first(ff, "prova.mp4");
+        let p = Picture::new(ff, frame, time, &mut scaler).unwrap();
+        assert_eq!(p.field, None);
+        assert!(p.second_field(time + 0.02).is_none());
     }
 
     #[test]

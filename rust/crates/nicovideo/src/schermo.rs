@@ -1,8 +1,15 @@
 //! Il video sulla scheda video: i piani del fotogramma (Y, U, V) diventano
 //! tre texture, e un programma (WGSL) li porta in RGB pixel per pixel, con la
-//! matrice e la gamma di valori giuste, ingrandendo o rimpicciolendo con il
-//! filtro bilineare. Il fotogramma sta al centro, con le sue proporzioni, su
-//! fondo nero (le bande sopra e sotto, o ai lati).
+//! matrice e la gamma di valori giuste. Il fotogramma sta al centro, con le
+//! sue proporzioni, su fondo nero (le bande sopra e sotto, o ai lati).
+//!
+//! Ingrandendo, la luminosita' (dove l'occhio vede i dettagli) passa per il
+//! filtro bicubico di Catmull-Rom, che tiene i contorni netti; i colori per
+//! quello bilineare. Rimpicciolendo di molto si fa la media di quattro
+//! campioni sparsi sul pixel, perche' i dettagli fini non sfarfallino. Un
+//! fotogramma interlacciato si mostra una meta' alla volta: le sue righe,
+//! con quelle che mancano a meta' strada fra le vicine. Un video HDR, o con
+//! i colori della BT.2020, passa per i conti di luce.rs.
 //!
 //! Sopra gli 8 bit (HDR, HEVC Main 10) i valori stanno in 16 bit: se la scheda
 //! ha le texture a 16 bit (quasi tutte) vanno cosi' come sono, se no si
@@ -17,9 +24,11 @@
 use bytemuck::{Pod, Zeroable};
 use fumetto_render::wgpu;
 
-use crate::fotogramma::{Color, Matrix, Picture};
+use crate::fotogramma::{Color, Field, Matrix, Picture};
+use crate::luce::{self, Light};
 use crate::sottotitoli::Bitmap;
 
+/// Il programma del video (dopo i conti della luce, luce::WGSL).
 const SHADER: &str = r#"
 struct Params {
     // dove va il video, in pixel: x, y, larghezza, altezza
@@ -30,8 +39,14 @@ struct Params {
     r: vec4<f32>,
     g: vec4<f32>,
     b: vec4<f32>,
-    // x: 1 se U e V stanno alternati nel secondo piano
+    // x: 1 se U e V stanno alternati nel secondo piano; y: la meta' di un
+    // fotogramma interlacciato (0 tutto, 1 le righe pari, 2 le dispari)
     mode: vec4<f32>,
+    // la luce: x la curva (0 normale, 1 PQ, 2 HLG), y la luce massima in nit,
+    // z 1 con i primari della BT.2020
+    light: vec4<f32>,
+    // le misure delle texture: la luminosita' (x, y), i colori (z, w)
+    size: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -55,15 +70,93 @@ fn vs(@builtin(vertex_index) i: u32) -> Out {
     return o;
 }
 
+// Una meta' di un piano alto h (field 0: le righe pari, 1: le dispari): le
+// sue righe cosi' come sono, quelle dell'altra a meta' strada fra le vicine.
+fn field_sample(t: texture_2d<f32>, uv: vec2<f32>, h: f32, field: f32) -> vec4<f32> {
+    let last = max(floor((h - field + 1.0) * 0.5) - 1.0, 0.0);
+    let k = clamp((uv.y * h - 0.5 - field) * 0.5, 0.0, last);
+    let k0 = floor(k);
+    let k1 = min(k0 + 1.0, last);
+    let a = textureSampleLevel(t, smp, vec2<f32>(uv.x, (2.0 * k0 + field + 0.5) / h), 0.0);
+    let b = textureSampleLevel(t, smp, vec2<f32>(uv.x, (2.0 * k1 + field + 0.5) / h), 0.0);
+    return mix(a, b, k - k0);
+}
+
+// Catmull-Rom con nove campioni bilineari invece di sedici punti: i due di
+// mezzo, per riga e per colonna, in uno solo al posto giusto fra loro.
+fn sharp_sample(t: texture_2d<f32>, uv: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
+    let pos = uv * size;
+    let c1 = floor(pos - 0.5) + 0.5;
+    let f = pos - c1;
+    let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    let w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    let w3 = f * f * (-0.5 + 0.5 * f);
+    let w12 = w1 + w2;
+    let a = (c1 - 1.0) / size;
+    let m = (c1 + w2 / w12) / size;
+    let z = (c1 + 2.0) / size;
+    let xs = array<f32, 3>(a.x, m.x, z.x);
+    let ys = array<f32, 3>(a.y, m.y, z.y);
+    let wx = array<f32, 3>(w0.x, w12.x, w3.x);
+    let wy = array<f32, 3>(w0.y, w12.y, w3.y);
+    var sum = vec4<f32>(0.0);
+    for (var j = 0; j < 3; j++) {
+        for (var i = 0; i < 3; i++) {
+            sum += textureSampleLevel(t, smp, vec2<f32>(xs[i], ys[j]), 0.0) * (wx[i] * wy[j]);
+        }
+    }
+    return sum;
+}
+
+// Rimpicciolito di `scale` volte: la media di quattro campioni sparsi sul
+// pixel, invece di uno solo che salta i dettagli fra un pixel e l'altro.
+fn soft_sample(t: texture_2d<f32>, uv: vec2<f32>, size: vec2<f32>, scale: vec2<f32>) -> vec4<f32> {
+    let d = 0.25 * scale / size;
+    let a = textureSampleLevel(t, smp, uv + vec2<f32>(-d.x, -d.y), 0.0);
+    let b = textureSampleLevel(t, smp, uv + vec2<f32>(d.x, -d.y), 0.0);
+    let c = textureSampleLevel(t, smp, uv + vec2<f32>(-d.x, d.y), 0.0);
+    let e = textureSampleLevel(t, smp, uv + vec2<f32>(d.x, d.y), 0.0);
+    return 0.25 * (a + b + c + e);
+}
+
+// Un piano grande `size` in uv; `sharp`: bicubico ingrandendo.
+fn plane(t: texture_2d<f32>, uv: vec2<f32>, size: vec2<f32>, sharp: bool) -> vec4<f32> {
+    if p.mode.y > 0.5 {
+        return field_sample(t, uv, size.y, p.mode.y - 1.0);
+    }
+    let scale = size / max(p.rect.zw, vec2<f32>(1.0));
+    let most = max(scale.x, scale.y);
+    if most > 1.5 {
+        return soft_sample(t, uv, size, scale);
+    }
+    if sharp && most < 1.0 {
+        return sharp_sample(t, uv, size);
+    }
+    return textureSampleLevel(t, smp, uv, 0.0);
+}
+
 @fragment
 fn fs(i: Out) -> @location(0) vec4<f32> {
-    let uv = textureSample(tex_u, smp, i.uv);
-    let v = select(textureSample(tex_v, smp, i.uv).r, uv.g, p.mode.x > 0.5);
-    let yuv = vec4<f32>(textureSample(tex_y, smp, i.uv).r, uv.r, v, 1.0);
-    let rgb = vec3<f32>(dot(p.r, yuv), dot(p.g, yuv), dot(p.b, yuv));
+    let y = plane(tex_y, i.uv, p.size.xy, true).r;
+    let uv = plane(tex_u, i.uv, p.size.zw, false);
+    var v = uv.g;
+    if p.mode.x < 0.5 {
+        v = plane(tex_v, i.uv, p.size.zw, false).r;
+    }
+    let yuv = vec4<f32>(y, uv.r, v, 1.0);
+    var rgb = vec3<f32>(dot(p.r, yuv), dot(p.g, yuv), dot(p.b, yuv));
+    if p.light.x > 0.5 || p.light.z > 0.5 {
+        rgb = to_display(rgb, p.light);
+    }
     return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 "#;
+
+/// Il programma del video, intero.
+fn video_shader() -> String {
+    format!("{}{SHADER}", luce::WGSL)
+}
 
 /// Le immagini dei sottotitoli: un rettangolo con la sua texture, sopra.
 const IMAGE_SHADER: &str = r#"
@@ -128,6 +221,8 @@ struct Params {
     canvas: [f32; 4],
     rows: [[f32; 4]; 3],
     mode: [f32; 4],
+    light: [f32; 4],
+    size: [f32; 4],
 }
 
 /// La matrice affine da (Y, U, V, 1) campionati (valori fra 0 e 1, come li
@@ -203,6 +298,14 @@ pub struct Screen {
     aspect: f64,
     rows: [[f32; 4]; 3],
     interleaved: bool,
+    /// La meta' da mostrare, se interlacciato.
+    field: Option<Field>,
+    light: Light,
+    /// La luce massima del video, in nit: l'ultima detta (non tutti i
+    /// fotogrammi la dicono).
+    peak: f32,
+    /// Le misure delle texture: la luminosita', i colori.
+    size: [f32; 4],
 }
 
 impl Screen {
@@ -210,7 +313,7 @@ impl Screen {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Screen {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("video"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(video_shader().into()),
         });
         let texture = |binding| wgpu::BindGroupLayoutEntry {
             binding,
@@ -301,7 +404,17 @@ impl Screen {
             aspect: 0.0,
             rows: [[0.0; 4]; 3],
             interleaved: false,
+            field: None,
+            light: Light::SDR,
+            peak: luce::PEAK,
+            size: [1.0; 4],
         }
+    }
+
+    /// Le texture a 16 bit ci sono: sopra gli 8 bit i valori arrivano
+    /// interi.
+    pub fn sixteen(&self) -> bool {
+        self.sixteen
     }
 
     /// C'e' un fotogramma da disegnare.
@@ -313,6 +426,7 @@ impl Screen {
     pub fn clear(&mut self) {
         self.planes = None;
         self.images.clear();
+        self.peak = luce::PEAK;
     }
 
     /// Le immagini dei sottotitoli da mostrare sopra il video (nessuna: via
@@ -385,6 +499,13 @@ impl Screen {
         self.rows = yuv_to_rgb(color, wide, pic.shift, pic.planes == 1);
         self.aspect = pic.aspect;
         self.interleaved = pic.interleaved();
+        self.field = pic.field;
+        self.light = pic.light;
+        if let Some(peak) = pic.light.peak {
+            self.peak = peak;
+        }
+        let chroma = if pic.planes == 1 { (1, 1) } else { pic.plane(1).size() };
+        self.size = [pic.width as f32, pic.height as f32, chroma.0 as f32, chroma.1 as f32];
     }
 
     fn make_planes(&self, device: &wgpu::Device, pic: &Picture, wide: bool, key: Key) -> Planes {
@@ -438,7 +559,9 @@ impl Screen {
             rect: fit(self.aspect, area),
             canvas: [size.0 as f32, size.1 as f32, 0.0, 0.0],
             rows: self.rows,
-            mode: [if self.interleaved { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            mode: [if self.interleaved { 1.0 } else { 0.0 }, field_code(self.field), 0.0, 0.0],
+            light: self.light.params(self.peak),
+            size: self.size,
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -539,6 +662,15 @@ fn image_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> (wgpu::
     (pipeline, layout)
 }
 
+/// La meta' per il programma: 0 tutto, 1 le righe pari, 2 le dispari.
+fn field_code(field: Option<Field>) -> f32 {
+    match field {
+        None => 0.0,
+        Some(Field::Top) => 1.0,
+        Some(Field::Bottom) => 2.0,
+    }
+}
+
 fn write(queue: &wgpu::Queue, texture: &wgpu::Texture, data: &[u8], bytes_per_row: u32, size: wgpu::Extent3d) {
     queue.write_texture(
         texture.as_image_copy(),
@@ -595,13 +727,13 @@ mod tests {
 
     #[test]
     fn i_programmi_della_scheda_video_sono_validi() {
-        for source in [SHADER, IMAGE_SHADER] {
-            let module = naga::front::wgsl::parse_str(source).expect("WGSL che si legge");
+        for source in [video_shader(), IMAGE_SHADER.to_owned()] {
+            let module = naga::front::wgsl::parse_str(&source).expect("WGSL che si legge");
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
                 .validate(&module)
                 .expect("WGSL valido");
         }
-        assert_eq!(std::mem::size_of::<Params>(), 96, "come la struttura del programma");
+        assert_eq!(std::mem::size_of::<Params>(), 128, "come la struttura del programma");
         assert_eq!(std::mem::size_of::<ImageParams>(), 32);
     }
 

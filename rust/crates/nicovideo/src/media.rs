@@ -635,9 +635,26 @@ impl Frame {
         seconds(ts, base)
     }
 
+    /// Quanto dura, in secondi nella base `base`, se lo si sa.
+    pub fn duration(&self, base: AVRational) -> Option<f64> {
+        let d = self.raw().duration;
+        (d > 0 && base.den > 0).then(|| d as f64 * base.num as f64 / base.den as f64)
+    }
+
     pub fn raw(&self) -> &ffmpeg::AVFrame {
         // SAFETY: fotogramma allocato, vive quanto self
         unsafe { &*self.ptr }
+    }
+
+    /// Un altro fotogramma con gli stessi dati (contati da FFmpeg, senza copie).
+    pub fn share(&self) -> Result<Frame, String> {
+        let other = Frame::new(self.ff);
+        // SAFETY: fotogrammi allocati, il nuovo vuoto
+        let err = unsafe { self.ff.util.av_frame_ref(other.ptr, self.ptr) };
+        if err < 0 {
+            return Err(ffmpeg::error_text(self.ff, err));
+        }
+        Ok(other)
     }
 
     /// Decodificato dalla scheda video: i pixel stanno ancora la'.

@@ -15,7 +15,7 @@ include=$(ls -d ../../vendor/ffmpeg/*/include | head -n 1)
 # tutte (o non si carica), con libloading
 declare -A funzioni=(
     [Avutil]="avutil_version av_log_set_level av_strerror av_frame_alloc av_frame_free av_frame_unref
-              av_frame_copy_props av_frame_get_buffer av_frame_get_side_data
+              av_frame_ref av_frame_copy_props av_frame_get_buffer av_frame_get_side_data
               av_channel_layout_default av_channel_layout_uninit av_dict_get av_pix_fmt_desc_get
               av_buffer_ref av_buffer_unref av_hwdevice_ctx_create av_hwdevice_get_type_name
               av_hwframe_transfer_data"

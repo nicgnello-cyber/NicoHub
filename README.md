@@ -39,7 +39,9 @@ README), and **NicoVideo**, the video player: MKV, MP4, WebM, AVI, MOV and
 nearly everything else, with a trimmed-down FFmpeg (the decoders of VLC) and
 rav1d for AV1. The graphics card decodes the video where it can (D3D11VA on Windows, VideoToolbox
 on macOS, Vulkan on Linux; the processor otherwise, and if the card gives up
-halfway), then converts and resizes the frames. The controls are the
+halfway), then converts and resizes the frames: sharp when enlarged (bicubic),
+HDR10 and HLG brought to an ordinary screen with the highlights gently
+compressed, interlaced TV and DVD shown one field at a time. The controls are the
 usual ones: a click or Space plays and pauses, the arrows skip 5 seconds and
 change the volume, F or a double click goes full screen, and a video opens
 by dropping it on the window. Subtitles: those inside the file (text, and the

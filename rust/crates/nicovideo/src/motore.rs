@@ -686,6 +686,11 @@ struct Reader {
     subtitles: Option<(i32, Decoder)>,
 }
 
+/// Quanti pacchetti video si saltano al piu' aspettando un fotogramma chiave
+/// (i file che non li segnano vanno avanti lo stesso, e il decodificatore
+/// si arrangia come puo').
+const KEY_WAIT: usize = 100;
+
 /// Chi legge: i pacchetti ai decodificatori, i salti, le tracce.
 fn read(
     ff: &'static Ffmpeg, mut input: Input, mut r: Reader, first_subtitles: Option<i32>, commands: Receiver<Command>,
@@ -693,6 +698,9 @@ fn read(
 ) {
     let mut packet = Packet::new(ff);
     let mut eof = false;
+    // all'inizio e dopo un salto il video riparte da un fotogramma chiave:
+    // quelli prima non si possono decodificare (si contano quelli saltati)
+    let mut keyless = Some(0);
     // i sottotitoli di partenza si aprono come quelli scelti dopo
     let mut pending = first_subtitles.map(|s| Command::Subtitles(Some(s)));
     while !quit.load(Ordering::Relaxed) {
@@ -715,7 +723,7 @@ fn read(
                 if let Err(e) = input.seek(to) {
                     eprintln!("salto: {e}");
                 }
-                eof = false;
+                (eof, keyless) = (false, Some(0));
                 if let Some((_, d)) = &mut r.subtitles {
                     d.flush();
                 }
@@ -771,6 +779,17 @@ fn read(
                     }
                     packet.clear();
                     continue;
+                }
+                if let Some(skipped) = &mut keyless
+                    && r.video.as_ref().is_some_and(|(i, _)| *i == index)
+                {
+                    if packet.key() || *skipped >= KEY_WAIT {
+                        keyless = None;
+                    } else {
+                        *skipped += 1;
+                        packet.clear();
+                        continue;
+                    }
                 }
                 match r.video.iter().chain(&r.audio).find(|(i, _)| *i == index) {
                     Some((_, tx)) => {
@@ -903,6 +922,8 @@ fn decode_video(
     let mut scaler = Scaler::new(ff);
     let (mut serial, mut from) = (0, None::<f64>);
     let mut last = 0.0;
+    // la distanza fra due fotogrammi, finche' non si sa meglio
+    let mut step = 0.04;
     // l'ultimo fotogramma mandato alla finestra, in questo turno
     let mut shown = None::<f64>;
     // si dice una volta sola chi decodifica davvero
@@ -1008,12 +1029,27 @@ fn decode_video(
                 _ => None,
             }
             .map(|t| t - origin);
-            let time = stamp.unwrap_or(last + 0.04);
+            let time = stamp.unwrap_or(last + step);
+            // quanto dura un fotogramma: le due meta' di uno interlacciato
+            // si mostrano a meta' di questo tempo l'una dall'altra
+            let length = match &got {
+                Out::Frame(f) => f.duration(base),
+                _ => None,
+            };
+            if (0.001..0.5).contains(&(time - last)) {
+                step = time - last;
+            }
+            let length = length.filter(|l| (0.001..0.5).contains(l)).unwrap_or(step);
             last = time;
-            // dopo un salto, dal punto esatto (mezzo millesimo di tolleranza)
-            if from.is_some_and(|to| time < to - 0.0005) {
+            // quando si mostra la seconda meta', se e' interlacciato
+            let interlaced = matches!(&got, Out::Frame(f) if f.raw().flags & ffmpeg::AV_FRAME_FLAG_INTERLACED != 0);
+            let later = if interlaced { time + length / 2.0 } else { time };
+            // dopo un salto, dal punto esatto (mezzo millesimo di tolleranza);
+            // fra le due meta', solo la seconda
+            if from.is_some_and(|to| later < to - 0.0005) {
                 continue;
             }
+            let early = from.is_some_and(|to| time < to - 0.0005);
             from = None;
             if !told {
                 told = true;
@@ -1044,10 +1080,16 @@ fn decode_video(
             };
             match picture {
                 Ok(p) => {
-                    if out.send(VideoMsg::Picture(p, serial)).is_err() {
-                        return;
+                    // interlacciato: dopo la prima meta', l'altra
+                    let second = p.second_field(later);
+                    let first = if early && second.is_some() { None } else { Some(p) };
+                    for p in first.into_iter().chain(second) {
+                        let at = p.time;
+                        if out.send(VideoMsg::Picture(p, serial)).is_err() {
+                            return;
+                        }
+                        shown = Some(at);
                     }
-                    shown = Some(time);
                 }
                 Err(e) => eprintln!("fotogramma: {e}"),
             }
@@ -1222,6 +1264,34 @@ mod tests {
         until(&mut p, half, |p, t| t.changed && p.picture().is_some());
         let time = p.picture().unwrap().time;
         assert!((1.5..1.54).contains(&time), "il salto dove si e' chiesto: {time}");
+    }
+
+    #[test]
+    fn i_fotogrammi_interlacciati_una_meta_alla_volta() {
+        // 25 fotogrammi al secondo, interlacciati: 50 meta', ognuna al suo tempo
+        use crate::fotogramma::Field;
+        let Some(_) = crate::ffmpeg::tests::ffmpeg() else { return };
+        let t0 = Instant::now();
+        let mut p = Player::open(&sample("prova-interlacciato.mkv"), Sound::Off).unwrap();
+        until(&mut p, t0, |p, _| p.picture().is_some());
+        let pic = p.picture().unwrap();
+        assert_eq!((pic.time, pic.field), (0.0, Some(Field::Top)));
+        p.play(true, t0);
+        for (ms, field) in [(20, Field::Bottom), (40, Field::Top), (60, Field::Bottom)] {
+            let at = t0 + Duration::from_millis(ms);
+            let want = ms as f64 / 1000.0;
+            until(&mut p, at, |p, _| p.picture().is_some_and(|f| f.time >= want - 0.001));
+            let pic = p.picture().unwrap();
+            assert!((pic.time - want).abs() < 0.001, "a {ms} ms: {}", pic.time);
+            assert_eq!(pic.field, Some(field), "a {ms} ms");
+        }
+        // un salto fra le due meta' del fotogramma di 0,48 s: la seconda, a 0,50
+        let at = t0 + Duration::from_millis(100);
+        p.seek(0.5, at);
+        until(&mut p, at, |p, t| t.changed && p.picture().is_some_and(|f| f.time >= 0.499));
+        let pic = p.picture().unwrap();
+        assert!((pic.time - 0.5).abs() < 1e-6, "{}", pic.time);
+        assert_eq!(pic.field, Some(Field::Bottom));
     }
 
     #[test]

@@ -12,11 +12,13 @@
 //! - hardware: la decodifica sulla scheda video (D3D11VA, VideoToolbox, Vulkan);
 //! - memoria: il volume e dove si era arrivati, da una volta all'altra;
 //! - fotogramma: il fotogramma pronto per la scheda video;
+//! - luce: l'HDR (PQ, HLG) e i colori larghi su uno schermo normale;
 //! - motore: la riproduzione, con i suoi thread, i salti, la fine;
 //! - orologio: il tempo del video, che segue l'audio;
 //! - suono e ricampiona: l'uscita audio e il formato che vuole;
 //! - velocita: l'audio piu' veloce o piu' lento senza cambiare l'altezza;
-//! - schermo: il video sulla scheda video (YUV in RGB, in WGSL);
+//! - schermo: il video sulla scheda video (YUV in RGB, la luce, il
+//!   deinterlacciamento e il ridimensionamento, in WGSL);
 //! - sottotitoli: le battute, dentro il file o in un file accanto;
 //! - stato e ui: i controlli, e dove si clicca.
 //!
@@ -27,6 +29,7 @@ pub mod cartella;
 pub mod ffmpeg;
 pub mod fotogramma;
 pub mod hardware;
+pub mod luce;
 pub mod media;
 pub mod memoria;
 pub mod motore;

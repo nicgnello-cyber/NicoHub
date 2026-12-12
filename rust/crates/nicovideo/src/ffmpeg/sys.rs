@@ -2755,6 +2755,7 @@ pub struct Avutil {
     ) -> *mut AVDictionaryEntry,
     pub av_frame_alloc: unsafe extern "C" fn() -> *mut AVFrame,
     pub av_frame_free: unsafe extern "C" fn(frame: *mut *mut AVFrame),
+    pub av_frame_ref: unsafe extern "C" fn(dst: *mut AVFrame, src: *const AVFrame) -> ::std::os::raw::c_int,
     pub av_frame_unref: unsafe extern "C" fn(frame: *mut AVFrame),
     pub av_frame_get_buffer:
         unsafe extern "C" fn(frame: *mut AVFrame, align: ::std::os::raw::c_int) -> ::std::os::raw::c_int,
@@ -2799,6 +2800,7 @@ impl Avutil {
         let av_dict_get = __library.get(b"av_dict_get\0").map(|sym| *sym)?;
         let av_frame_alloc = __library.get(b"av_frame_alloc\0").map(|sym| *sym)?;
         let av_frame_free = __library.get(b"av_frame_free\0").map(|sym| *sym)?;
+        let av_frame_ref = __library.get(b"av_frame_ref\0").map(|sym| *sym)?;
         let av_frame_unref = __library.get(b"av_frame_unref\0").map(|sym| *sym)?;
         let av_frame_get_buffer = __library.get(b"av_frame_get_buffer\0").map(|sym| *sym)?;
         let av_frame_copy_props = __library.get(b"av_frame_copy_props\0").map(|sym| *sym)?;
@@ -2819,6 +2821,7 @@ impl Avutil {
             av_dict_get,
             av_frame_alloc,
             av_frame_free,
+            av_frame_ref,
             av_frame_unref,
             av_frame_get_buffer,
             av_frame_copy_props,
@@ -2865,6 +2868,9 @@ impl Avutil {
     }
     pub unsafe fn av_frame_free(&self, frame: *mut *mut AVFrame) {
         (self.av_frame_free)(frame)
+    }
+    pub unsafe fn av_frame_ref(&self, dst: *mut AVFrame, src: *const AVFrame) -> ::std::os::raw::c_int {
+        (self.av_frame_ref)(dst, src)
     }
     pub unsafe fn av_frame_unref(&self, frame: *mut AVFrame) {
         (self.av_frame_unref)(frame)

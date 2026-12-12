@@ -4,9 +4,11 @@
 //! FFmpeg (rust/ffmpeg.sh) solo gli scatti senza video. Il tema e' quello
 //! scelto con --tema.
 //!
-//! In piu' un controllo: lo stesso fotogramma con U e V alternati (NV12,
+//! In piu' due controlli: lo stesso fotogramma con U e V alternati (NV12,
 //! P010, come li da' la decodifica sulla scheda video) deve venire uguale a
-//! quello a piani separati. Se no, gli scatti si fermano con un errore.
+//! quello a piani separati; e i fotogrammi HDR (PQ, HLG) disegnati dalla
+//! scheda video come li calcola il processore (luce.rs). Se no, gli scatti
+//! si fermano con un errore.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -15,11 +17,12 @@ use fumetto_render::{OFFSCREEN_FORMAT, Overlay, Pass, Renderer, wgpu};
 use nico_aspetto::Aspetto;
 use nico_aspetto::lingua::t;
 use nicovideo::ffmpeg::AVPixelFormat;
-use nicovideo::fotogramma::{Picture, Scaler, convert};
+use nicovideo::fotogramma::{Picture, Plane, Scaler, convert};
+use nicovideo::luce;
 use nicovideo::media::Chapter;
 use nicovideo::media::first_frame;
 use nicovideo::motore::{OpenError, Player, Sound, Trouble};
-use nicovideo::schermo::Screen;
+use nicovideo::schermo::{Screen, yuv_to_rgb};
 use nicovideo::sottotitoli::{Bitmap, language_name};
 use nicovideo::stato::{Action, Ui, speed_text};
 use nicovideo::ui::{self, Status, Tracks, View};
@@ -65,6 +68,8 @@ impl Studio<'_> {
     /// Il fotogramma di `name` al secondo `at`, sulla scheda video; torna la
     /// durata del video.
     fn frame(&mut self, name: &str, at: f64) -> Result<Option<f64>, String> {
+        // un altro video, come nell'app
+        self.screen.clear();
         let now = Instant::now();
         let mut player = Player::open(&sample(name), Sound::Off).map_err(|e| format!("{name}: {e}"))?;
         player.seek(at, now);
@@ -85,7 +90,7 @@ impl Studio<'_> {
 
     /// Il primo fotogramma di `name` sulla scheda video: cosi' com'e', o
     /// convertito in `format` (come lo darebbe la decodifica sulla scheda).
-    fn first(&mut self, name: &str, format: Option<AVPixelFormat::Type>) -> Result<(), String> {
+    fn first(&mut self, name: &str, format: Option<AVPixelFormat::Type>) -> Result<Picture, String> {
         let ff = nicovideo::ffmpeg::get()?;
         let (frame, time) = first_frame(ff, &sample(name))?;
         let frame = match format {
@@ -93,8 +98,9 @@ impl Studio<'_> {
             None => frame,
         };
         let picture = Picture::new(ff, frame, time, &mut Scaler::new(ff))?;
+        self.screen.clear();
         self.screen.upload(&self.device, &self.queue, &picture);
-        Ok(())
+        Ok(picture)
     }
 
     /// L'interfaccia sopra il video, in RGBA.
@@ -134,7 +140,82 @@ impl Studio<'_> {
         println!("{name}: U e V alternati come i piani (formato {format}, differenza {worst})");
         Ok(())
     }
+
+    /// Il primo fotogramma di `name` (a piani separati), disegnato senza
+    /// ingrandire, deve venire come lo stesso conto fatto col processore:
+    /// la matrice, i colori fra un campione e l'altro (bilineari, come la
+    /// scheda), poi la luce (luce::to_display). Al piu' `LIGHT_TOLERANCE`
+    /// passi di differenza.
+    fn light_like_cpu(&mut self, name: &str) -> Result<(), String> {
+        let pic = self.first(name, None)?;
+        if pic.planes != 3 {
+            return Err(format!("{name}: serve un video a piani separati"));
+        }
+        if pic.bytes == 2 && !self.screen.sixteen() {
+            println!("{name}: niente texture a 16 bit, niente confronto della luce");
+            return Ok(());
+        }
+        let (w, h) = (pic.width, pic.height);
+        let (size, screen, queue) = (self.size, &self.screen, &self.queue);
+        let gpu = self.renderer.render_to_rgba_with(size, &[], Pass::PLAIN, |encoder, target| {
+            screen.draw(queue, encoder, target, size, [0.0, 0.0, w as f32, h as f32]);
+        });
+        let max = ((1u32 << pic.color.bits) - 1) as f32;
+        let read = |plane: &Plane, x: u32, y: u32| {
+            let i = y as usize * plane.stride + (x * pic.bytes as u32) as usize;
+            let v = if pic.bytes == 2 {
+                u16::from_le_bytes([plane.data[i], plane.data[i + 1]])
+            } else {
+                plane.data[i] as u16
+            };
+            (v >> pic.shift) as f32 / max
+        };
+        // come il filtro bilineare della scheda, al centro del pixel
+        let chroma = |plane: &Plane, x: u32, y: u32| {
+            let (sw, sh) = pic.chroma_shift;
+            let at = |p: u32, shift: u8, n: u32| {
+                ((p as f32 + 0.5) / (1u32 << shift) as f32 - 0.5).clamp(0.0, (n - 1) as f32)
+            };
+            let (cx, cy) = (at(x, sw, plane.width), at(y, sh, plane.height));
+            let (x0, y0) = (cx.floor() as u32, cy.floor() as u32);
+            let (x1, y1) = ((x0 + 1).min(plane.width - 1), (y0 + 1).min(plane.height - 1));
+            let (fx, fy) = (cx - x0 as f32, cy - y0 as f32);
+            let top = read(plane, x0, y0) * (1.0 - fx) + read(plane, x1, y0) * fx;
+            let bottom = read(plane, x0, y1) * (1.0 - fx) + read(plane, x1, y1) * fx;
+            top * (1.0 - fy) + bottom * fy
+        };
+        let rows = yuv_to_rgb(pic.color, false, 0, false);
+        let peak = pic.light.peak.unwrap_or(luce::PEAK);
+        let (luma, u, v) = (pic.plane(0), pic.plane(1), pic.plane(2));
+        let mut worst = 0u8;
+        let mut total = 0u64;
+        for y in 0..h {
+            for x in 0..w {
+                let yuv = [read(&luma, x, y), chroma(&u, x, y), chroma(&v, x, y), 1.0];
+                let rgb = rows.map(|r| r.iter().zip(yuv).map(|(k, c)| k * c).sum::<f32>());
+                let want = luce::to_display(rgb, pic.light, peak);
+                let at = ((y * size.0 + x) * 4) as usize;
+                for (c, want) in want.iter().enumerate() {
+                    let diff = gpu[at + c].abs_diff((want * 255.0).round() as u8);
+                    worst = worst.max(diff);
+                    total += diff as u64;
+                }
+            }
+        }
+        let mean = total as f64 / (w * h * 3) as f64;
+        if worst > LIGHT_TOLERANCE {
+            return Err(format!(
+                "{name}: la scheda video e il processore danno colori diversi di {worst} (media {mean:.2})"
+            ));
+        }
+        println!("{name}: luce come col processore ({:?}, differenza {worst}, media {mean:.2})", pic.light.transfer);
+        Ok(())
+    }
 }
+
+/// La differenza massima fra la scheda video e il processore sui fotogrammi
+/// HDR, in passi su 255 (i conti a virgola mobile non sono identici).
+const LIGHT_TOLERANCE: u8 = 3;
 
 pub fn video(out: &Path, size: (u32, u32), scale: f32, power: wgpu::PowerPreference) -> Result<(), String> {
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
@@ -221,6 +302,19 @@ pub fn video(out: &Path, size: (u32, u32), scale: f32, power: wgpu::PowerPrefere
     let duration = studio.frame("prova-av1.mp4", 1.0)?;
     let av1 = Status { title: Some("prova-av1.mp4"), duration, ..paused };
     studio.shot("video-av1", &ui(now), av1, true)?;
+    // HDR su uno schermo normale: HDR10 (PQ, fino a 1000 nit) e HLG; accanto
+    // lo stesso video normale, per confronto
+    for (shot, name) in
+        [("video-hdr-pq", "prova-pq.mkv"), ("video-hdr-hlg", "prova-hlg.mkv"), ("video-sdr", "prova-sdr.mkv")]
+    {
+        let duration = studio.frame(name, 0.5)?;
+        let still = Status { title: Some(name), position: 0.5, duration, ..Status::default() };
+        studio.shot(shot, &ui(now), still, false)?;
+    }
+    // interlacciato: la seconda meta' del fotogramma di 0,48 s, a 0,50
+    let duration = studio.frame("prova-interlacciato.mkv", 0.5)?;
+    let still = Status { title: Some("prova-interlacciato.mkv"), position: 0.5, duration, ..Status::default() };
+    studio.shot("video-interlacciato", &ui(now), still, false)?;
     // un video che non si apre
     studio.screen.clear();
     let broken = OpenError::new(Trouble::Unreadable, "Invalid data found when processing input");
@@ -234,5 +328,10 @@ pub fn video(out: &Path, size: (u32, u32), scale: f32, power: wgpu::PowerPrefere
 
     // come dalla decodifica sulla scheda video: NV12 e P010
     studio.same_as_planar(&ui(now), "prova.mp4", AVPixelFormat::AV_PIX_FMT_NV12)?;
-    studio.same_as_planar(&ui(now), "prova-10bit.mkv", AVPixelFormat::AV_PIX_FMT_P010LE)
+    studio.same_as_planar(&ui(now), "prova-10bit.mkv", AVPixelFormat::AV_PIX_FMT_P010LE)?;
+    // la luce, come col processore
+    for name in ["prova-pq.mkv", "prova-hlg.mkv", "prova-sdr.mkv"] {
+        studio.light_like_cpu(name)?;
+    }
+    Ok(())
 }

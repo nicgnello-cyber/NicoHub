@@ -39,7 +39,9 @@ README), e **NicoVideo**, il lettore video: MKV, MP4, WebM, AVI, MOV e quasi
 tutto il resto, con un FFmpeg snello (i decodificatori di VLC) e rav1d per
 l'AV1. La scheda video decodifica il video dove puo' (D3D11VA su Windows, VideoToolbox su macOS,
 Vulkan su Linux; se no il processore, anche se la scheda si arrende a meta'),
-poi converte e ridimensiona i fotogrammi. I controlli sono quelli di
+poi converte e ridimensiona i fotogrammi: netti ingranditi (bicubico), l'HDR10 e
+l'HLG portati su uno schermo normale comprimendo piano le luci forti, la TV e i
+DVD interlacciati mostrati una meta' alla volta. I controlli sono quelli di
 sempre: un clic o Spazio avanti e pausa, le frecce saltano di 5 secondi e
 cambiano il volume, F o un doppio clic lo schermo intero, e un video si apre
 trascinandolo nella finestra. I sottotitoli: quelli dentro il file (a testo, e
