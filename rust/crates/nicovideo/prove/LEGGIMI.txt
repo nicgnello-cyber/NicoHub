@@ -1,0 +1,34 @@
+I video di prova di NicoVideo: piccoli (160x90, uno o due secondi), fatti
+con l'FFmpeg del sistema dall'immagine di prova testsrc2.
+
+I tre per la luce sono la stessa immagine convertita davvero (zscale): il
+bianco a 203 nit (BT.2408), i colori della BT.2020. Se no (la stessa immagine
+solo segnata come HDR) i colori non sono quelli di una scena vera.
+
+    lin="testsrc2=s=160x90:r=10:d=1,format=gbrpf32le,zscale=transferin=bt709:transfer=linear:primariesin=bt709:primaries=bt2020:rangein=full:range=full:npl=203,format=gbrpf32le"
+
+prova-pq.mkv, HDR10, con MaxCLL 1000 (cosi' le luci forti si comprimono):
+
+    ffmpeg -f lavfi -i "$lin,zscale=transferin=linear:transfer=smpte2084:primariesin=bt2020:primaries=bt2020:matrix=bt2020nc:range=tv:npl=203,format=yuv420p10le" \
+        -c:v libx265 -x265-params "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400:hdr10=1:hdr10-opt=1" \
+        -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc prova-pq.mkv
+
+prova-hlg.mkv, per uno schermo da 1000 nit (zimg converte nella luce della
+scena: i rossi pieni escono un po' piu' scuri del bianco, come vuole la
+BT.2100):
+
+    ffmpeg -f lavfi -i "$lin,colorchannelmixer=rr=0.203:gg=0.203:bb=0.203,zscale=transferin=linear:transfer=arib-std-b67:primariesin=bt2020:primaries=bt2020:matrix=bt2020nc:range=tv:npl=1000,format=yuv420p10le" \
+        -c:v libx265 -x265-params "colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc" \
+        -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc prova-hlg.mkv
+
+prova-sdr.mkv, la stessa immagine normale, a 10 bit, per confronto:
+
+    ffmpeg -f lavfi -i "testsrc2=s=160x90:r=10:d=1,format=gbrp,zscale=transferin=bt709:transfer=bt709:primariesin=bt709:primaries=bt709:matrixin=gbr:matrix=bt709:rangein=full:range=tv,format=yuv420p10le" \
+        -c:v libx265 -x265-params "colorprim=bt709:transfer=bt709:colormatrix=bt709" \
+        -color_primaries bt709 -color_trc bt709 -colorspace bt709 prova-sdr.mkv
+
+prova-interlacciato.mkv, 25 fotogrammi interlacciati al secondo, prima le
+righe pari (l'altezza deve dividersi per 4):
+
+    ffmpeg -f lavfi -i testsrc2=s=160x96:r=50:d=1 -vf tinterlace=interleave_top,setfield=tff \
+        -c:v libx264 -preset veryfast -flags +ilme+ildct -x264-params tff=1 -pix_fmt yuv420p prova-interlacciato.mkv
