@@ -12,4 +12,4 @@ To use it on Windows without installing anything, take the zip.
 
 **Coming from NicoReader?** NicoReader is now installed and updated from NicoHub: install NicoHub, then NicoReader from its list. Your settings, library and reading progress stay where they are, and the old NicoReader can be uninstalled.
 
-The installers aren't signed yet: the first time, Windows SmartScreen asks for "More info" → "Run anyway", and macOS for System Settings → Privacy & Security → "Open Anyway". Details in the [README](https://github.com/nicgnello-cyber/NicoReader#installing) ([italiano](https://github.com/nicgnello-cyber/NicoReader/blob/main/README.it.md#installarlo)).
+The installers aren't signed yet: the first time, Windows SmartScreen asks for "More info" → "Run anyway", and macOS for System Settings → Privacy & Security → "Open Anyway". Details in the [README](https://github.com/nicgnello-cyber/NicoHub#installing) ([italiano](https://github.com/nicgnello-cyber/NicoHub/blob/main/README.it.md#installarlo)).

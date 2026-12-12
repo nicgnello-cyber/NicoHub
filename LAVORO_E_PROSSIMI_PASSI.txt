@@ -3,7 +3,12 @@ Stato del progetto al 12 dicembre 2026 (NicoReader 0.7.1, NicoHub 0.7.3, NicoVid
 =====================================================================
 
 Dal 27 settembre il programma si chiama NicoReader e il progetto e'
-pubblico: https://github.com/nicgnello-cyber/NicoReader. Qui sotto, dove
+pubblico: https://github.com/nicgnello-cyber/NicoHub (fino al 12 dicembre
+il repository si chiamava NicoReader: GitHub rimanda dal nome vecchio, e
+gli indirizzi scritti allora restano buoni). NicoHub 0.7.2 e prima
+controllano che le risposte di GitHub abbiano il nome vecchio: non trovano
+piu' ne' il catalogo ne' le versioni nuove, e vanno riscaricati a mano una
+volta (lo dice il README). Dalla 0.7.3 si accettano tutti e due. Qui sotto, dove
 si parla del programma, "Fumetto" e' il nome di prima; le cartelle e i
 moduli del codice (rust/crates/fumetto...) lo tengono ancora.
 

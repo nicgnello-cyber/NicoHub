@@ -192,7 +192,7 @@ cp "$lavoro/sorgente/COPYING.LGPLv2.1" "$uscita/LICENSE.txt"
 cat > "$uscita/VERSION" << FINE
 FFmpeg $versione ($commit), LGPL 2.1 o successiva
 Il sorgente: https://github.com/FFmpeg/FFmpeg/tree/$commit
-Compilato da rust/ffmpeg.sh di https://github.com/nicgnello-cyber/NicoReader, con queste scelte.
+Compilato da rust/ffmpeg.sh di https://github.com/nicgnello-cyber/NicoHub, con queste scelte.
 IMPRONTA=$impronta
 demuxer: $demuxer
 decoder: $video,$audio,$sottotitoli

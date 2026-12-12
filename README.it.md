@@ -59,16 +59,20 @@ ricomincia).
 
 | Sistema | NicoHub |
 |---|---|
-| **Windows** (quasi tutti i PC) | [NicoHub-windows-x64-setup.exe](https://github.com/nicgnello-cyber/NicoReader/releases/latest/download/NicoHub-windows-x64-setup.exe) |
-| **Windows su ARM** (Snapdragon X, Surface Pro 11) | [NicoHub-windows-arm64-setup.exe](https://github.com/nicgnello-cyber/NicoReader/releases/latest/download/NicoHub-windows-arm64-setup.exe) |
-| **macOS** 10.15 o successivo, Intel e Apple Silicon | [NicoHub-macos.dmg](https://github.com/nicgnello-cyber/NicoReader/releases/latest/download/NicoHub-macos.dmg) |
-| **Linux**: qualsiasi distribuzione, un file solo | [NicoHub-linux-x64.AppImage](https://github.com/nicgnello-cyber/NicoReader/releases/latest/download/NicoHub-linux-x64.AppImage) |
-| **Linux**: altre distribuzioni | [NicoHub-linux-x64.tar.gz](https://github.com/nicgnello-cyber/NicoReader/releases/latest/download/NicoHub-linux-x64.tar.gz) |
+| **Windows** (quasi tutti i PC) | [NicoHub-windows-x64-setup.exe](https://github.com/nicgnello-cyber/NicoHub/releases/latest/download/NicoHub-windows-x64-setup.exe) |
+| **Windows su ARM** (Snapdragon X, Surface Pro 11) | [NicoHub-windows-arm64-setup.exe](https://github.com/nicgnello-cyber/NicoHub/releases/latest/download/NicoHub-windows-arm64-setup.exe) |
+| **macOS** 10.15 o successivo, Intel e Apple Silicon | [NicoHub-macos.dmg](https://github.com/nicgnello-cyber/NicoHub/releases/latest/download/NicoHub-macos.dmg) |
+| **Linux**: qualsiasi distribuzione, un file solo | [NicoHub-linux-x64.AppImage](https://github.com/nicgnello-cyber/NicoHub/releases/latest/download/NicoHub-linux-x64.AppImage) |
+| **Linux**: altre distribuzioni | [NicoHub-linux-x64.tar.gz](https://github.com/nicgnello-cyber/NicoHub/releases/latest/download/NicoHub-linux-x64.tar.gz) |
 
 Per usarlo su Windows senza installare niente:
-[zip x64](https://github.com/nicgnello-cyber/NicoReader/releases/latest/download/NicoHub-windows-x64.zip),
-[zip ARM64](https://github.com/nicgnello-cyber/NicoReader/releases/latest/download/NicoHub-windows-arm64.zip).
-Cosa è cambiato in ogni versione: [Releases](https://github.com/nicgnello-cyber/NicoReader/releases).
+[zip x64](https://github.com/nicgnello-cyber/NicoHub/releases/latest/download/NicoHub-windows-x64.zip),
+[zip ARM64](https://github.com/nicgnello-cyber/NicoHub/releases/latest/download/NicoHub-windows-arm64.zip).
+Cosa è cambiato in ogni versione: [Releases](https://github.com/nicgnello-cyber/NicoHub/releases).
+
+Questo repository si chiamava NicoReader. Chi ha NicoHub 0.7.2 o precedente
+non trova più il catalogo delle app né le versioni nuove: riscarica NicoHub da
+qui, una volta (le app, le impostazioni e la libreria restano).
 
 Le app vanno in una cartella loro (`%LOCALAPPDATA%\NicoHub\app` su Windows,
 `~/Library/Application Support/NicoHub/app` su macOS,
