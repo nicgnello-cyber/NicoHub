@@ -1,9 +1,14 @@
 NICOREADER (prima: Fumetto) - lettore di fumetti, manga e webtoon
-Stato del progetto all'11 dicembre 2026 (NicoReader 0.7.1, NicoHub 0.7.2)
+Stato del progetto al 12 dicembre 2026 (NicoReader 0.7.1, NicoHub 0.7.3, NicoVideo 0.1.0)
 =====================================================================
 
 Dal 27 settembre il programma si chiama NicoReader e il progetto e'
-pubblico: https://github.com/nicgnello-cyber/NicoReader. Qui sotto, dove
+pubblico: https://github.com/nicgnello-cyber/NicoHub (fino al 12 dicembre
+il repository si chiamava NicoReader: GitHub rimanda dal nome vecchio, e
+gli indirizzi scritti allora restano buoni). NicoHub 0.7.2 e prima
+controllano che le risposte di GitHub abbiano il nome vecchio: non trovano
+piu' ne' il catalogo ne' le versioni nuove, e vanno riscaricati a mano una
+volta (lo dice il README). Dalla 0.7.3 si accettano tutti e due. Qui sotto, dove
 si parla del programma, "Fumetto" e' il nome di prima; le cartelle e i
 moduli del codice (rust/crates/fumetto...) lo tengono ancora.
 
@@ -1282,9 +1287,14 @@ Il capitolo 7 ne tiene la memoria e i numeri.
           l'ultima Release, la sua: se e' piu' nuova la propone e si
           aggiorna da se' (nico-rilasci::aggiorna, che prima era di
           NicoReader: l'installer di Windows con /RIAPRI=si, il .app su
-          macOS, la cartella del tar.gz o l'AppImage su Linux; altrove
-          apre la pagina). Mentre si aggiorna niente installazioni, e
-          mentre si installa un'app aspetta;
+          macOS, la cartella del tar.gz o l'AppImage su Linux). Dove non si
+          sostituisce da se' (lo zip di Windows, una cartella in sola
+          lettura) scarica il pacchetto (l'installer, il dmg, l'AppImage)
+          nella cartella Download e lo apre, con "Apri" per riaprirlo: la
+          pagina solo se la Release non ha il file per questo sistema
+          (dalla 0.7.3, come chiesto: "Scarica" scarica). Mentre si
+          sostituisce niente installazioni di app, e mentre se ne installa
+          una aspetta;
         - NicoReader non si aggiorna piu' da solo (tolti i dialoghi,
           l'impostazione "Avvisa delle versioni nuove" e il download):
           dice solo, al primo avvio, che e' stato aggiornato. I suoi
@@ -1303,7 +1313,156 @@ Il capitolo 7 ne tiene la memoria e i numeri.
         registrava l'installer, che non c'e' piu': si fa "Apri con"; il
         README lo spiega). NicoHub potrebbe registrarli lui, per utente
         (HKCU\Software\Classes), installando NicoReader.
-     5. [ ] Il lettore video.
+     5. [~] NicoVideo, il lettore video (dal 12 dicembre; il motore scelto
+        per andare piu' forte e pesare meno). Passo 1 fatto, nella 0.1.0:
+        - FFmpeg 9.1 snello (rust/ffmpeg.sh): LGPL, librerie condivise, solo
+          contenitori (MKV, MP4/MOV, AVI, TS, FLV, OGG, ASF, ...),
+          decodificatori (H.264, HEVC, VP8, VP9, MPEG-1/2/4, VC-1, WMV,
+          Theora, MJPEG; AAC, MP3, Opus, Vorbis, FLAC, AC-3, E-AC-3, DTS,
+          TrueHD, ALAC, WMA, PCM) e parser che servono: 12 MB invece di 80
+          (4,6 MB compressi). Per Linux; per Windows x64 e ARM64 da Linux
+          con llvm-mingw (dipende solo dalla UCRT di Windows 10 e 11); per
+          macOS universale, sul Mac. Il commit del tag e' controllato.
+        - Rust: FFmpeg si carica mentre gira (libloading), dalle librerie
+          accanto all'eseguibile; tipi e funzioni li genera bindgen
+          (crates/nicovideo/genera-tipi.sh) e stanno nel repository: le prove
+          delle misure delle strutture girano a ogni compilazione, su ogni
+          sistema, e una libreria di un'altra versione principale non si usa.
+          Senza FFmpeg l'app si apre e dice cosa manca.
+        - Il motore (motore.rs): chi legge il file, chi decodifica il video e
+          chi l'audio, in thread a parte con code corte; i salti al punto
+          esatto (dal fotogramma chiave, poi via cio' che viene prima), con i
+          turni per buttare cio' che era in viaggio; l'audio con cpal
+          (WASAPI, CoreAudio, ALSA) e swresample, mezzo secondo avanti al
+          piu'; il video segue l'audio (orologio.rs), da solo se l'audio
+          non c'e' o finisce prima.
+        - La scheda video (schermo.rs, WGSL): i piani YUV in texture (a 16 bit
+          sopra gli 8, se la scheda le ha), in RGB con BT.601, 709 o 2020,
+          valori da TV o pieni; bilineare (poi bicubico, sotto). I formati
+          rari li converte swscale.
+        - I controlli (ui.rs): la barra in basso (avanti/pausa, il tempo, la
+          barra del tempo con il punto sotto il mouse, il volume, lo schermo
+          intero), il titolo in alto; spariscono guardando col mouse fermo,
+          con il puntatore. Tasti come negli altri lettori, il trascinare un
+          file, la rotella per il volume. Temi e grandezza comuni.
+        - Pacchetti: zip, tar.gz e dmg con FFmpeg dentro, che installa
+          NicoHub (catalogo: crates/nicovideo/catalogo.json, icona "video");
+          si pubblica col tag "nicovideo-v0.1.0". Scatti: fumetto-probe video.
+        Passo 2, colmare le mancanze rispetto a VLC, mpv e IINA (in corso):
+        - [x] La decodifica sulla scheda video (hardware.rs): D3D11VA su
+          Windows, VideoToolbox su macOS, Vulkan su Linux (FFmpeg carica
+          d3d11.dll e libvulkan.so.1 mentre gira: nessuna dipendenza in
+          piu'; per Vulkan solo gli header, Vulkan-Headers 1.4.365). H.264,
+          HEVC, VP9 e gli altri che la scheda sa; il fotogramma torna in
+          memoria (NV12, P010) e la scheda video lo disegna come gli altri
+          (U e V alternati in una texture a due canali). Se la scheda non sa
+          il codec FFmpeg torna da solo al processore; se si rompe a meta',
+          i primi 50 fotogrammi sono una prova e il processore riparte
+          dall'ultimo fotogramma chiave, senza salti. NICOVIDEO_HW=no la
+          spegne. Il probe controlla che NV12 e P010 vengano come i piani
+          separati; le prove, che FFmpeg di ogni sistema abbia la sua API.
+          VA-API no: FFmpeg ci si collegherebbe (libva diventerebbe
+          obbligatoria); Vulkan c'e' con Mesa recente e NVIDIA.
+        - [x] AV1 (av1.rs): col processore rav1d, come le pagine AVIF di
+          NicoReader (su tutti i processori; su ARM64 senza assembly, il
+          pacchetto 1.1.0 non lo compila); con la scheda video il
+          decodificatore AV1 di FFmpeg, che sa solo quella (D3D11VA,
+          VideoToolbox sui Mac M3 e dopo, Vulkan). Se la scheda non sa AV1
+          la prova se ne accorge e rav1d riparte dall'ultimo fotogramma
+          chiave. Le intestazioni (av1C) si ridanno a rav1d dopo ogni salto.
+        - [x] I sottotitoli e la scelta delle tracce (sottotitoli.rs):
+          dentro il file a testo (SubRip, ASS, mov_text, WebVTT) e a
+          immagini (PGS dei Blu-ray, DVD, DVB), decodificati da chi legge e
+          mandati al Player come battute; i file accanto al video (.srt,
+          .vtt, .ass, .ssa, anche "Film.it.srt"), letti in Rust, in UTF-8,
+          UTF-16 o Windows-1252; uno trascinato nella finestra si aggiunge.
+          All'apertura: un file accanto (nella lingua dell'interfaccia, se
+          c'e'), se no i forzati, poi i predefiniti. Il testo in basso, su
+          una fascia scura, a capo se serve, sopra la barra se si vede; le
+          immagini sulla scheda video, al loro posto sul video. Il menu
+          delle tracce accanto al volume; V e B come in VLC. Cambiare
+          traccia audio rifa' il suo decodificatore e rilegge da li'.
+        - [x] I tempi: si contano dall'inizio del file (nei .ts della TV
+          partono da 1,4 s o piu': prima il video restava fermo tanto); nei
+          file senza indice (.ts) il salto chiede 1,5 s prima, e il punto
+          esatto lo trova chi decodifica (prima finiva al fotogramma chiave
+          dopo).
+        - [x] La velocita' (velocita.rs): da 0,25 a 3, il video e l'audio
+          insieme, l'audio senza cambiare altezza (WSOLA, come SoundTouch:
+          pezzi di 40 ms sovrapposti di 8, spostati di al piu' 15 dove
+          somigliano); l'orologio va alla velocita', i pezzi d'audio la
+          portano con se'. - e + (comodi sulle tastiere italiane), [ e ]
+          come mpv, = o Backspace normale; accanto al tempo, e un messaggio.
+        - [x] La memoria (memoria.rs): il volume e dove si era arrivati in
+          ogni video (300 al piu', riconosciuti da percorso e misura; non i
+          primi 10 s ne' gli ultimi 15), in Nico/NicoVideo/memoria.json; si
+          riprende con un messaggio ("Home: dall'inizio").
+        - [x] I capitoli: tacche sulla barra del tempo, il nome sotto il
+          mouse, Pagina su e giu' (indietro, dopo 3 s si torna all'inizio
+          del capitolo, come i lettori di DVD).
+        - [x] La cartella come playlist (cartella.rs): il video prima e
+          quello dopo, in ordine naturale ("Episodio 2" prima di
+          "Episodio 10"), con N e P e i tasti accanto ad avanti e pausa.
+        - [x] I messaggi in alto (velocita', sottotitoli, audio, capitolo,
+          da dove si riprende), come l'OSD di mpv.
+        - [x] macOS: aprire dal Finder (application:openURLs:, finder.rs
+          come NicoReader) e i tipi di documento (video, audio, MKV, WebM)
+          nell'Info.plist, come "Alternativa" (non toglie il posto al
+          lettore del sistema).
+        - [ ] Windows: NicoVideo fra le app di "Apri con" (le chiavi in
+          HKCU\Software\Classes, da NicoHub quando la installa).
+        - [x] HDR verso SDR (luce.rs): PQ (HDR10) e HLG, con la luce
+          massima del video (MaxCLL, se no quella dello schermo su cui e'
+          stato fatto, se no 1000 nit). Sulla scheda video: la curva del
+          video in nit (HLG: la gamma 1,2 di uno schermo da 1000), i
+          primari della BT.2020 in quelli della BT.709, le luci forti
+          compresse con la curva della BT.2390 sul canale piu' alto (il
+          colore resta quello), il bianco a 203 nit (BT.2408). Lo stesso
+          conto c'e' in Rust: le prove, e il probe che confronta la scheda
+          col processore sui fotogrammi veri (al piu' 3 passi su 255). Uno
+          schermo HDR vero (scrivere in nit con la superficie a 16 bit) e'
+          un passo dopo: wgpu non dice ancora lo spazio dei colori.
+        - [x] Il deinterlacciamento: un fotogramma interlacciato (la TV, i
+          DVD) si mostra una meta' alla volta, a meta' del suo tempo l'una
+          dall'altra (25i diventa 50 immagini al secondo, come il "Bob" di
+          VLC e mpv): le righe della meta', quelle dell'altra a meta' strada
+          fra le vicine (anche per i colori). Gli stessi dati, senza copie
+          (av_frame_ref). Niente yadif: vorrebbe i fotogrammi prima e dopo.
+        - [x] Il ridimensionamento: ingrandendo, la luminosita' col bicubico
+          di Catmull-Rom (nove campioni bilineari, come mpv); rimpicciolendo
+          di oltre una volta e mezza, la media di quattro campioni sparsi
+          sul pixel (niente sfarfallio dei dettagli fini).
+        - [x] I salti: dopo un salto (e all'inizio) il video riparte da un
+          fotogramma chiave (al piu' 100 pacchetti saltati): le registrazioni
+          della TV che cominciano a meta' non mostrano fotogrammi rovinati.
+        - [x] I flussi di rete (rete.rs): http, https e HLS, incollando
+          l'indirizzo (Ctrl+V) o dalla riga di comando. FFmpeg resta senza
+          rete (niente TLS, niente OpenSSL): scarica NicoVideo, con ureq e
+          rustls (le chiavi con ring: aws-lc-rs vorrebbe cmake e un
+          compilatore C su ogni sistema), i certificati di Mozilla, il proxy
+          del sistema. FFmpeg legge le playlist (il demuxer hls, piu' webvtt
+          per i sottotitoli) ma vede solo nomi come file:nico/3.ts, e ogni
+          volta li chiede a NicoVideo (io_open): gli indirizzi nelle playlist
+          diventano nomi prima che FFmpeg le legga, e un nome che non e' fra
+          quelli dati non si apre (una playlist non legge i file del
+          computer: c'e' la prova). Cosi' FFmpeg fa le varianti, l'audio e i
+          sottotitoli a parte, i salti, le dirette, i pezzi di MP4
+          (EXT-X-MAP); i segmenti AES-128 li decifra NicoVideo (aes, cbc).
+          Ogni richiesta scarica in un thread, quattro mega avanti; chi legge
+          guarda ogni decimo di secondo se il video si e' chiuso. I salti nei
+          file con i pezzi (Range) sono richieste nuove; quelli piccoli in
+          avanti si leggono e si buttano. L'apertura va in un altro thread
+          (la finestra dice "Apro il video..."); se non arriva, si dice
+          perche' (HTTP 404...). Si ricorda dove si era arrivati nei video
+          con una durata, non nelle dirette. Prove: un server HTTP sul
+          computer stesso (pezzi, rimandi, 404, uno che non risponde mai) e
+          un HLS di prova in tre modi (crates/nicovideo/prove/hls).
+        La copia dalla scheda in memoria costa qualcosa: piu' avanti si puo'
+        dare alla finestra direttamente la texture della scheda (D3D11 e
+        Vulkan con wgpu, IOSurface su macOS). In rete, piu' avanti: DASH
+        (.mpd, vorrebbe libxml2 in FFmpeg), i certificati del sistema
+        (rustls-platform-verifier, per le reti aziendali col loro), la
+        scelta della qualita' a mano.
   5. Distribuzione (capitolo 5).
 
   Da decidere tu, quando vuoi:

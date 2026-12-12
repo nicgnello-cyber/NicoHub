@@ -1,5 +1,6 @@
-//! Le Release di GitHub delle app Nico, che stanno tutte nel repository di
-//! NicoReader:
+//! Le Release di GitHub delle app Nico, che stanno tutte nel repository
+//! nicgnello-cyber/NicoHub (fino al 12 dicembre si chiamava NicoReader:
+//! GitHub rimanda dal nome vecchio al nuovo):
 //! - NicoHub si pubblica con i tag "v0.7.1": le sue sono le Release normali,
 //!   e l'ultima e' [`LATEST`];
 //! - ogni app che NicoHub installa si pubblica con il suo tag
@@ -29,16 +30,33 @@ pub mod catalogo;
 
 /// L'ultima Release pubblicata, quella di NicoHub (le bozze e le
 /// "pre-release" non contano).
-pub const LATEST: &str = "https://api.github.com/repos/nicgnello-cyber/NicoReader/releases/latest";
+pub const LATEST: &str = "https://api.github.com/repos/nicgnello-cyber/NicoHub/releases/latest";
 
 /// Le Release per tag: si aggiunge il tag.
-pub const TAGS: &str = "https://api.github.com/repos/nicgnello-cyber/NicoReader/releases/tags/";
+pub const TAGS: &str = "https://api.github.com/repos/nicgnello-cyber/NicoHub/releases/tags/";
 
 /// Le pagine delle Release: solo queste si aprono nel browser.
-pub const PAGES: &str = "https://github.com/nicgnello-cyber/NicoReader/releases/";
+pub const PAGES: &str = "https://github.com/nicgnello-cyber/NicoHub/releases/";
 
 /// Da dove si scaricano i file delle Release: solo da qui.
-pub const DOWNLOADS: &str = "https://github.com/nicgnello-cyber/NicoReader/releases/download/";
+pub const DOWNLOADS: &str = "https://github.com/nicgnello-cyber/NicoHub/releases/download/";
+
+/// Le stesse col nome di prima del repository (NicoReader): gli indirizzi
+/// scritti allora, come quelli gia' nel catalogo, restano buoni (GitHub
+/// rimanda al nome nuovo).
+const OLD_PAGES: &str = "https://github.com/nicgnello-cyber/NicoReader/releases/";
+const OLD_DOWNLOADS: &str = "https://github.com/nicgnello-cyber/NicoReader/releases/download/";
+
+/// E' la pagina di una Release nostra (col nome di adesso o di prima).
+pub fn is_page(url: &str) -> bool {
+    url.starts_with(PAGES) || url.starts_with(OLD_PAGES)
+}
+
+/// Quello che viene dopo ".../releases/download/" in un indirizzo dei file
+/// delle nostre Release ("v0.7.3/NicoHub-macos.dmg"); niente per gli altri.
+pub fn download_path(url: &str) -> Option<&str> {
+    url.strip_prefix(DOWNLOADS).or_else(|| url.strip_prefix(OLD_DOWNLOADS))
+}
 
 /// Il tag della pre-release con il catalogo delle app.
 pub const CATALOG_TAG: &str = "catalogo";
@@ -134,14 +152,14 @@ pub fn parse(json: &[u8]) -> Option<Release> {
     }
     let tag = v["tag_name"].as_str().filter(|t| !t.is_empty())?.to_owned();
     let version = version_of(&tag).unwrap_or_default().to_owned();
-    let url = v["html_url"].as_str().filter(|u| u.starts_with(PAGES))?.to_owned();
+    let url = v["html_url"].as_str().filter(|u| is_page(u))?.to_owned();
     // i file senza impronta, o da un altro indirizzo, non si usano
     let assets = v["assets"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|a| {
-            let url = a["browser_download_url"].as_str().filter(|u| u.starts_with(DOWNLOADS))?;
+            let url = a["browser_download_url"].as_str().filter(|u| download_path(u).is_some())?;
             let sha256 = hex32(a["digest"].as_str()?.strip_prefix("sha256:")?)?;
             Some(Asset { name: a["name"].as_str()?.to_owned(), url: url.to_owned(), size: a["size"].as_u64()?, sha256 })
         })
@@ -300,17 +318,22 @@ mod tests {
     #[test]
     fn la_risposta_di_github() {
         let json =
-            br#"{"tag_name": "v0.2.0", "html_url": "https://github.com/nicgnello-cyber/NicoReader/releases/tag/v0.2.0",
+            br#"{"tag_name": "v0.2.0", "html_url": "https://github.com/nicgnello-cyber/NicoHub/releases/tag/v0.2.0",
                         "draft": false, "prerelease": false, "assets": []}"#;
         assert_eq!(
             parse(json),
             Some(Release {
                 tag: "v0.2.0".into(),
                 version: "0.2.0".into(),
-                url: "https://github.com/nicgnello-cyber/NicoReader/releases/tag/v0.2.0".into(),
+                url: "https://github.com/nicgnello-cyber/NicoHub/releases/tag/v0.2.0".into(),
                 assets: Vec::new(),
             })
         );
+        // col nome di prima del repository, anche
+        let old = br#"{"tag_name": "v0.2.0", "html_url": "https://github.com/nicgnello-cyber/NicoReader/releases/tag/v0.2.0"}"#;
+        assert!(parse(old).is_some());
+        let other = br#"{"tag_name": "v0.2.0", "html_url": "https://github.com/qualcuno/NicoHub/releases/tag/v0.2.0"}"#;
+        assert_eq!(parse(other), None, "solo il nostro repository");
         let page = |tag: &str, more: &str| {
             format!(r#"{{"tag_name": "{tag}", "html_url": "{PAGES}tag/{tag}"{more}}}"#).into_bytes()
         };
@@ -356,6 +379,11 @@ mod tests {
         assert_eq!(a.sha256[..3], [0xa9, 0xec, 0xf3]);
         assert_eq!(r.asset("senza-impronta.zip"), None);
         assert_eq!(hex32("zz"), None);
+        // i file col nome di prima del repository restano buoni
+        let old = "https://github.com/nicgnello-cyber/NicoReader/releases/download/v0.7.2/NicoHub-macos.dmg";
+        assert_eq!(download_path(old), Some("v0.7.2/NicoHub-macos.dmg"));
+        assert_eq!(download_path(&format!("{DOWNLOADS}v0.7.3/A.zip")), Some("v0.7.3/A.zip"));
+        assert_eq!(download_path("https://github.com/nicgnello-cyber/NicoHub/releases/tag/v0.7.3"), None);
     }
 
     #[test]

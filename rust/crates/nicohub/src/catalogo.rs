@@ -10,7 +10,7 @@
 //! {"apps": [{"id": "nicoreader", "name": "NicoReader", "version": "0.7.2", "icon": "libreria",
 //!   "description": {"it": "Fumetti, manga e webtoon", "en": "Comics, manga and webtoons"},
 //!   "files": {"windows-x64": {"asset": "NicoReader-windows-x64.zip", "run": "NicoReader.exe",
-//!     "url": "https://github.com/nicgnello-cyber/NicoReader/releases/download/nicoreader-v0.7.2/NicoReader-windows-x64.zip",
+//!     "url": "https://github.com/nicgnello-cyber/NicoHub/releases/download/nicoreader-v0.7.2/NicoReader-windows-x64.zip",
 //!     "size": 3712345, "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}}}]}
 //! ```
 //!
@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
 use nico_aspetto::lingua::t;
-use nico_rilasci::{Asset, CATALOG_TAG, DOWNLOADS};
+use nico_rilasci::{Asset, CATALOG_TAG};
 use serde::Deserialize;
 
 /// Il nome del catalogo fra i file della pre-release "catalogo".
@@ -73,10 +73,11 @@ pub struct Files {
 }
 
 impl Files {
-    /// Il file da scaricare, se e' come deve essere: da una Release di
-    /// NicoReader su GitHub, con il suo nome in fondo e un'impronta vera.
+    /// Il file da scaricare, se e' come deve essere: da una Release nostra su
+    /// GitHub (anche col nome di prima del repository, come le voci scritte
+    /// allora), con il suo nome in fondo e un'impronta vera.
     fn download(&self) -> Option<Asset> {
-        let tail = self.url.strip_prefix(DOWNLOADS)?.split_once('/')?.1;
+        let tail = nico_rilasci::download_path(&self.url)?.split_once('/')?.1;
         let named = tail == self.asset && !self.asset.contains(['/', '\\']);
         let sha256 = nico_rilasci::hex32(&self.sha256)?;
         (named && self.size > 0).then(|| Asset {
@@ -166,6 +167,7 @@ pub fn fetch(agent: &str) -> Result<Catalog, String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use nico_rilasci::DOWNLOADS;
 
     /// Un file del catalogo: `asset` pubblicato con il tag `tag`.
     pub(crate) fn file(tag: &str, asset: &str, run: &str, size: u64) -> String {
@@ -237,6 +239,9 @@ pub(crate) mod tests {
             sha256: "00".repeat(32),
         };
         assert!(good.download().is_some());
+        // una voce scritta quando il repository si chiamava NicoReader
+        let old = "https://github.com/nicgnello-cyber/NicoReader/releases/download/a-v1.0/A.zip";
+        assert!(Files { url: old.into(), ..good.clone() }.download().is_some(), "il nome di prima");
         let bad = |f: Files| f.download().is_none();
         assert!(bad(Files { url: format!("{DOWNLOADS}a-v1.0/B.zip"), ..good.clone() }), "un altro nome");
         assert!(bad(Files { url: format!("{DOWNLOADS}A.zip"), ..good.clone() }), "senza tag");
@@ -264,6 +269,26 @@ pub(crate) mod tests {
             assert_eq!(offers.len(), 1, "{system}");
             assert!(offers[0].asset.url.contains("/nicoreader-v0.7.2/NicoReader-"), "{}", offers[0].asset.url);
         }
+    }
+
+    /// Il modello di NicoVideo (crates/nicovideo/catalogo.json), pubblicato
+    /// nel catalogo dove c'e' gia' NicoReader: ci sono tutte e due.
+    #[test]
+    fn il_modello_di_nicovideo_accanto_a_nicoreader() {
+        let packed = &mut |_: &str| Ok(nico_rilasci::catalogo::Packed { size: 9_000_000, sha256: [3; 32] });
+        let reader = include_bytes!("../../fumetto/catalogo.json");
+        let video = include_bytes!("../../nicovideo/catalogo.json");
+        let json = nico_rilasci::catalogo::publish(None, reader, "0.7.1", "nicoreader-v0.7.1", packed).unwrap();
+        let json = nico_rilasci::catalogo::publish(Some(&json), video, "0.1.0", "nicovideo-v0.1.0", packed).unwrap();
+        let c = Catalog::parse(&json).expect("si legge");
+        let ids: Vec<&str> = c.apps.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["nicoreader", "nicovideo"]);
+        for system in ["linux-x64", "macos", "windows-arm64", "windows-x64"] {
+            let offers = c.offers(system);
+            assert_eq!(offers.len(), 2, "{system}");
+            assert!(offers[1].asset.url.contains("/nicovideo-v0.1.0/NicoVideo-"));
+        }
+        assert_eq!(c.apps[1].icon, "video");
     }
 
     #[test]

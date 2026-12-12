@@ -1,0 +1,51 @@
+I video di prova di NicoVideo: piccoli (160x90, uno o due secondi), fatti
+con l'FFmpeg del sistema dall'immagine di prova testsrc2.
+
+I tre per la luce sono la stessa immagine convertita davvero (zscale): il
+bianco a 203 nit (BT.2408), i colori della BT.2020. Se no (la stessa immagine
+solo segnata come HDR) i colori non sono quelli di una scena vera.
+
+    lin="testsrc2=s=160x90:r=10:d=1,format=gbrpf32le,zscale=transferin=bt709:transfer=linear:primariesin=bt709:primaries=bt2020:rangein=full:range=full:npl=203,format=gbrpf32le"
+
+prova-pq.mkv, HDR10, con MaxCLL 1000 (cosi' le luci forti si comprimono):
+
+    ffmpeg -f lavfi -i "$lin,zscale=transferin=linear:transfer=smpte2084:primariesin=bt2020:primaries=bt2020:matrix=bt2020nc:range=tv:npl=203,format=yuv420p10le" \
+        -c:v libx265 -x265-params "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400:hdr10=1:hdr10-opt=1" \
+        -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc prova-pq.mkv
+
+prova-hlg.mkv, per uno schermo da 1000 nit (zimg converte nella luce della
+scena: i rossi pieni escono un po' piu' scuri del bianco, come vuole la
+BT.2100):
+
+    ffmpeg -f lavfi -i "$lin,colorchannelmixer=rr=0.203:gg=0.203:bb=0.203,zscale=transferin=linear:transfer=arib-std-b67:primariesin=bt2020:primaries=bt2020:matrix=bt2020nc:range=tv:npl=1000,format=yuv420p10le" \
+        -c:v libx265 -x265-params "colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc" \
+        -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc prova-hlg.mkv
+
+prova-sdr.mkv, la stessa immagine normale, a 10 bit, per confronto:
+
+    ffmpeg -f lavfi -i "testsrc2=s=160x90:r=10:d=1,format=gbrp,zscale=transferin=bt709:transfer=bt709:primariesin=bt709:primaries=bt709:matrixin=gbr:matrix=bt709:rangein=full:range=tv,format=yuv420p10le" \
+        -c:v libx265 -x265-params "colorprim=bt709:transfer=bt709:colormatrix=bt709" \
+        -color_primaries bt709 -color_trc bt709 -colorspace bt709 prova-sdr.mkv
+
+prova-interlacciato.mkv, 25 fotogrammi interlacciati al secondo, prima le
+righe pari (l'altezza deve dividersi per 4):
+
+    ffmpeg -f lavfi -i testsrc2=s=160x96:r=50:d=1 -vf tinterlace=interleave_top,setfield=tff \
+        -c:v libx264 -preset veryfast -flags +ilme+ildct -x264-params tff=1 -pix_fmt yuv420p prova-interlacciato.mkv
+
+hls/: lo stesso prova.mp4 come flusso HLS (per le prove in rete, con un
+server sul computer stesso), con un fotogramma chiave ogni 12 per avere
+piu' segmenti:
+
+    ffmpeg -i prova.mp4 -c:v libx264 -preset veryfast -g 12 -keyint_min 12 -sc_threshold 0 -b:v 150k -c:a aac -b:a 48k gop.mp4
+    ffmpeg -i gop.mp4 -c copy -f hls -hls_time 0.5 -hls_playlist_type vod -hls_segment_filename 'hls/ts/s%d.ts' hls/ts/prova.m3u8
+    ffmpeg -i gop.mp4 -c copy -f hls -hls_time 0.5 -hls_playlist_type vod -hls_key_info_file keyinfo \
+        -hls_segment_filename 'hls/cifrato/s%d.ts' hls/cifrato/prova.m3u8
+    ffmpeg -i gop.mp4 -c copy -f hls -hls_time 0.5 -hls_playlist_type vod -hls_segment_type fmp4 \
+        -hls_fmp4_init_filename init.mp4 -hls_segment_filename 'hls/fmp4/s%d.m4s' hls/fmp4/prova.m3u8
+
+keyinfo: tre righe, "chiave.bin", il percorso di hls/cifrato/chiave.bin (i
+16 byte 0123456789abcdef0123456789abcdef) e il vettore iniziale
+0f0e0d0c0b0a09080706050403020100. hls/master.m3u8 (che punta a ts/) e
+hls/furba.m3u8 (che prova a far leggere /etc/passwd: non deve aprirsi) sono
+scritte a mano.

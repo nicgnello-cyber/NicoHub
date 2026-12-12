@@ -28,21 +28,51 @@ un posto solo. NicoHub arriva senza app: dal suo elenco si installa
 NicoReader (e le app che verranno) con un clic, e compare fra le tue app come
 un'icona che lo apre. Ogni app ha la sua versione: quando ne esce una, NicoHub
 la mostra e aggiorna con un clic solo quell'app, e allo stesso modo aggiorna
-se stesso. Il tema e la grandezza dell'interfaccia scelti lì valgono per
-tutte le app.
+se stesso: scarica la versione nuova, la installa e si riapre. Dove non può
+sostituirsi da solo (avviato dallo zip di Windows, o da una cartella in cui
+non può scrivere) il tasto scarica l'installer nella cartella Download e lo
+apre. Il tema e la grandezza dell'interfaccia scelti lì valgono per tutte le
+app.
+
+Le app di NicoHub: **NicoReader**, per fumetti, manga e webtoon (questo
+README), e **NicoVideo**, il lettore video: MKV, MP4, WebM, AVI, MOV e quasi
+tutto il resto, con un FFmpeg snello (i decodificatori di VLC) e rav1d per
+l'AV1. La scheda video decodifica il video dove puo' (D3D11VA su Windows, VideoToolbox su macOS,
+Vulkan su Linux; se no il processore, anche se la scheda si arrende a meta'),
+poi converte e ridimensiona i fotogrammi: netti ingranditi (bicubico), l'HDR10 e
+l'HLG portati su uno schermo normale comprimendo piano le luci forti, la TV e i
+DVD interlacciati mostrati una meta' alla volta. I controlli sono quelli di
+sempre: un clic o Spazio avanti e pausa, le frecce saltano di 5 secondi e
+cambiano il volume, F o un doppio clic lo schermo intero, e un video si apre
+trascinandolo nella finestra. I sottotitoli: quelli dentro il file (a testo, e
+le immagini dei Blu-ray e dei DVD) e i file .srt, .ass e .vtt accanto al video,
+o trascinati nella finestra; V li fa girare e B le tracce audio, o si scelgono
+dal menu accanto al volume. - e + (o [ e ]) cambiano la velocita' senza
+cambiare l'altezza del suono, = o Backspace la riportano normale; Pagina su e
+Pagina giu' saltano fra i capitoli (segnati sulla barra del tempo); N e P
+aprono il video dopo e quello prima nella stessa cartella. Si aprono anche i
+video in rete: si incolla l'indirizzo (Ctrl+V, Cmd+V su macOS) di un file MP4
+o MKV o di un flusso HLS (.m3u8, quello delle TV e di tanti siti, anche
+cifrato); NicoVideo lo scarica da se', in https. NicoVideo ricorda il
+volume e dove si era arrivati in ogni video, e riprende da li' (Home
+ricomincia).
 
 | Sistema | NicoHub |
 |---|---|
-| **Windows** (quasi tutti i PC) | [NicoHub-windows-x64-setup.exe](https://github.com/nicgnello-cyber/NicoReader/releases/latest/download/NicoHub-windows-x64-setup.exe) |
-| **Windows su ARM** (Snapdragon X, Surface Pro 11) | [NicoHub-windows-arm64-setup.exe](https://github.com/nicgnello-cyber/NicoReader/releases/latest/download/NicoHub-windows-arm64-setup.exe) |
-| **macOS** 10.15 o successivo, Intel e Apple Silicon | [NicoHub-macos.dmg](https://github.com/nicgnello-cyber/NicoReader/releases/latest/download/NicoHub-macos.dmg) |
-| **Linux**: qualsiasi distribuzione, un file solo | [NicoHub-linux-x64.AppImage](https://github.com/nicgnello-cyber/NicoReader/releases/latest/download/NicoHub-linux-x64.AppImage) |
-| **Linux**: altre distribuzioni | [NicoHub-linux-x64.tar.gz](https://github.com/nicgnello-cyber/NicoReader/releases/latest/download/NicoHub-linux-x64.tar.gz) |
+| **Windows** (quasi tutti i PC) | [NicoHub-windows-x64-setup.exe](https://github.com/nicgnello-cyber/NicoHub/releases/latest/download/NicoHub-windows-x64-setup.exe) |
+| **Windows su ARM** (Snapdragon X, Surface Pro 11) | [NicoHub-windows-arm64-setup.exe](https://github.com/nicgnello-cyber/NicoHub/releases/latest/download/NicoHub-windows-arm64-setup.exe) |
+| **macOS** 10.15 o successivo, Intel e Apple Silicon | [NicoHub-macos.dmg](https://github.com/nicgnello-cyber/NicoHub/releases/latest/download/NicoHub-macos.dmg) |
+| **Linux**: qualsiasi distribuzione, un file solo | [NicoHub-linux-x64.AppImage](https://github.com/nicgnello-cyber/NicoHub/releases/latest/download/NicoHub-linux-x64.AppImage) |
+| **Linux**: altre distribuzioni | [NicoHub-linux-x64.tar.gz](https://github.com/nicgnello-cyber/NicoHub/releases/latest/download/NicoHub-linux-x64.tar.gz) |
 
 Per usarlo su Windows senza installare niente:
-[zip x64](https://github.com/nicgnello-cyber/NicoReader/releases/latest/download/NicoHub-windows-x64.zip),
-[zip ARM64](https://github.com/nicgnello-cyber/NicoReader/releases/latest/download/NicoHub-windows-arm64.zip).
-Cosa è cambiato in ogni versione: [Releases](https://github.com/nicgnello-cyber/NicoReader/releases).
+[zip x64](https://github.com/nicgnello-cyber/NicoHub/releases/latest/download/NicoHub-windows-x64.zip),
+[zip ARM64](https://github.com/nicgnello-cyber/NicoHub/releases/latest/download/NicoHub-windows-arm64.zip).
+Cosa è cambiato in ogni versione: [Releases](https://github.com/nicgnello-cyber/NicoHub/releases).
+
+Questo repository si chiamava NicoReader. Chi ha NicoHub 0.7.2 o precedente
+non trova più il catalogo delle app né le versioni nuove: riscarica NicoHub da
+qui, una volta (le app, le impostazioni e la libreria restano).
 
 Le app vanno in una cartella loro (`%LOCALAPPDATA%\NicoHub\app` su Windows,
 `~/Library/Application Support/NicoHub/app` su macOS,
@@ -255,19 +285,24 @@ Prima di una pull request, `cargo fmt --all` e
 controlla tutti e due.
 
 Su Linux e macOS le prove dei PDF vogliono pdfium in `vendor/pdfium/`: lo
-scaricano `pacchetto.sh` e `pacchetto-mac.sh` la prima volta.
+scaricano `pacchetto.sh` e `pacchetto-mac.sh` la prima volta. Su Linux il
+suono di NicoVideo vuole gli header di ALSA (`libasound2-dev`). NicoVideo usa
+un suo FFmpeg 9.1 snello (LGPL, librerie condivise, 12 MB invece di 80),
+caricato mentre gira: `./ffmpeg.sh` lo fa in `vendor/ffmpeg/` per questo
+sistema (`./ffmpeg.sh windows-x64` o `windows-arm64` fa quello per Windows da
+Linux), e senza le prove di NicoVideo che lo vogliono si saltano.
 
 I pacchetti da distribuire, ogni app con la sua versione (NicoHub: lo zip e
 l'installer per Windows, l'AppImage e il tar.gz per Linux, il dmg per macOS;
-NicoReader: lo zip, il tar.gz e il dmg che installa NicoHub):
+NicoReader e NicoVideo: lo zip, il tar.gz e il dmg che installa NicoHub):
 
     powershell -ExecutionPolicy Bypass -File pacchetto.ps1               (Windows x64)
     powershell -ExecutionPolicy Bypass -File pacchetto.ps1 -Arch arm64   (Windows ARM64)
     ./pacchetto.sh                                                       (Linux)
     ./pacchetto-mac.sh                                                   (macOS)
 
-Con `-App nicohub` o `-App nicoreader` (`nicohub` o `nicoreader` con i due
-script `.sh`) se ne fa una sola. L'installer di NicoHub per Windows vuole Inno
+Con `-App nicohub`, `-App nicoreader` o `-App nicovideo` (`nicohub`,
+`nicoreader` o `nicovideo` con i due script `.sh`) se ne fa una sola. L'installer di NicoHub per Windows vuole Inno
 Setup 6 (`winget install JRSoftware.InnoSetup`); senza, `pacchetto.ps1` lo
 dice e fa solo lo zip.
 
@@ -281,8 +316,9 @@ Ogni app si pubblica da sola, con il suo tag:
 
 | App | Versione in | Tag |
 |---|---|---|
-| NicoHub | `rust/crates/nicohub/Cargo.toml` | `v0.7.2` |
+| NicoHub | `rust/crates/nicohub/Cargo.toml` | `v0.7.3` |
 | NicoReader | `rust/Cargo.toml` (quella del workspace) | `nicoreader-v0.7.1` |
+| NicoVideo | `rust/crates/nicovideo/Cargo.toml` | `nicovideo-v0.1.0` |
 
 Si alza la `version` dell'app, e dopo il merge si crea il suo tag, dal sito di
 GitHub (Releases → Draft a new release → tag, "create on publish" → Publish
@@ -299,9 +335,10 @@ sua versione si ferma).
   non ne ha. Diventa l'ultima Release, e NicoHub già installato propone di
   aggiornarsi. Per riscrivere solo le note della versione attuale: Run
   workflow con "note" spuntato.
-- **NicoReader** (`nicoreader-v*`): la sua Release diventa una pre-release
-  (non è mai l'ultima: da GitHub si scarica solo NicoHub), con le note di
-  `.github/note-app.md` se non ne ha. Poi Actions scrive la voce di NicoReader
+- **NicoReader** (`nicoreader-v*`) e **NicoVideo** (`nicovideo-v*`): la
+  Release dell'app diventa una pre-release (non è mai l'ultima: da GitHub si
+  scarica solo NicoHub), con le note di `.github/note-app.md` se non ne ha.
+  Poi Actions scrive la voce dell'app
   (versione, file, misure e impronte SHA-256) nel catalogo, `app.json` nella
   pre-release `catalogo`, creata la prima volta; le voci delle altre app
   restano come sono. NicoHub lo legge a ogni avvio e propone l'aggiornamento.
