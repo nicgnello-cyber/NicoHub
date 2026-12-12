@@ -1,7 +1,8 @@
 //! Cosa NicoVideo ricorda da una volta all'altra: il volume, e dove si era
 //! arrivati in ogni video (come VLC e mpv), in memoria.json nella cartella
 //! delle app Nico. Un video si riconosce dal percorso e dalla misura: se il
-//! file cambia, la posizione si dimentica.
+//! file cambia, la posizione si dimentica. Un video in rete dall'indirizzo
+//! (la misura e' zero), e solo se ha una durata: le dirette no.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -61,7 +62,7 @@ impl Memoria {
     /// Da dove riprendere `video`, se lo si era lasciato a meta' (e il file
     /// e' ancora quello).
     pub fn resume(&self, video: &Path) -> Option<f64> {
-        let size = std::fs::metadata(video).ok()?.len();
+        let size = size(video)?;
         self.spots.iter().find(|s| s.path == video && s.size == size).map(|s| s.seconds)
     }
 
@@ -73,9 +74,21 @@ impl Memoria {
         if seconds < BEGIN || near_end {
             return;
         }
-        let Ok(meta) = std::fs::metadata(video) else { return };
-        self.spots.insert(0, Spot { path: video.to_owned(), size: meta.len(), seconds });
+        // le dirette (in rete, senza durata) non hanno un punto a cui tornare
+        if crate::rete::url_of(video).is_some() && duration.is_none() {
+            return;
+        }
+        let Some(size) = size(video) else { return };
+        self.spots.insert(0, Spot { path: video.to_owned(), size, seconds });
         self.spots.truncate(KEEP);
+    }
+}
+
+/// La misura del file; zero per un indirizzo.
+fn size(video: &Path) -> Option<u64> {
+    match crate::rete::url_of(video) {
+        Some(_) => Some(0),
+        None => std::fs::metadata(video).ok().map(|m| m.len()),
     }
 }
 
@@ -107,6 +120,11 @@ mod tests {
         m.remember(&film, 700.0, Some(5400.0));
         std::fs::write(&film, [0u8; 101]).unwrap();
         assert_eq!(m.resume(&film), None, "e' un altro file");
+        // in rete: dall'indirizzo, ma le dirette no
+        let (vod, live) = (Path::new("https://tv.it/film/master.m3u8"), Path::new("https://tv.it/diretta.m3u8"));
+        m.remember(vod, 900.0, Some(5400.0));
+        m.remember(live, 900.0, None);
+        assert_eq!((m.resume(vod), m.resume(live)), (Some(900.0), None));
         // non si legge: vuota
         std::fs::write(&file, b"{rotto").unwrap();
         assert_eq!(Memoria::load(&file), Memoria::default());

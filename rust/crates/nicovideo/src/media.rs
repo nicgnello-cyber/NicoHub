@@ -6,9 +6,12 @@
 use std::ffi::{CStr, CString};
 use std::path::Path;
 use std::ptr;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use crate::ffmpeg::{self, AVMediaType, AVRational, AvError, Ffmpeg};
 use crate::hardware::{self, Device};
+use crate::rete::{self, Net};
 use crate::sottotitoli::{self, Bitmap, Content, Cue};
 use nico_aspetto::lingua::t;
 
@@ -94,10 +97,14 @@ pub fn seconds(ts: i64, base: AVRational) -> Option<f64> {
     (ts != ffmpeg::AV_NOPTS_VALUE && base.den != 0).then(|| ts as f64 * base.num as f64 / base.den as f64)
 }
 
-/// Il file aperto.
+/// Il file (o il video in rete) aperto.
 pub struct Input {
     ff: &'static Ffmpeg,
     ctx: *mut ffmpeg::AVFormatContext,
+    /// In rete: chi scarica, e il primo AVIO (che FFmpeg non chiude).
+    network: Option<(Arc<Net>, *mut ffmpeg::AVIOContext)>,
+    /// Quando si chiude: chi scarica smette di aspettare.
+    stop: Arc<AtomicBool>,
 }
 
 // SAFETY: il contesto si usa da un thread alla volta (quello che legge)
@@ -105,8 +112,15 @@ unsafe impl Send for Input {}
 
 impl Drop for Input {
     fn drop(&mut self) {
-        // SAFETY: aperto da avformat_open_input, chiuso una volta sola
-        unsafe { self.ff.format.avformat_close_input(&mut self.ctx) };
+        // SAFETY: aperto da avformat_open_input, chiuso una volta sola; poi il
+        // primo AVIO, che era nostro (prima il contesto, che lo usa)
+        unsafe {
+            self.ff.format.avformat_close_input(&mut self.ctx);
+            if let Some((net, pb)) = self.network.take() {
+                rete::close(self.ff, pb);
+                drop(net);
+            }
+        }
     }
 }
 
@@ -118,24 +132,86 @@ pub struct Stream {
 }
 
 impl Input {
-    /// Apre `path` e ne legge l'inizio per capire cosa contiene.
+    /// Apre `path` (un file, o un indirizzo http o https) e ne legge l'inizio
+    /// per capire cosa contiene.
     pub fn open(ff: &'static Ffmpeg, path: &Path) -> Result<Input, AvError> {
-        // uno zero nel nome: un file cosi' non puo' esserci
-        let name = CString::new(path.to_string_lossy().as_bytes())
-            .map_err(|_| AvError { code: ffmpeg::AVERROR_ENOENT, text: "nome con uno zero".into() })?;
-        let mut ctx = ptr::null_mut();
-        // SAFETY: ctx nullo, il nome e' una stringa C valida
-        let err = unsafe { ff.format.avformat_open_input(&mut ctx, name.as_ptr(), ptr::null(), ptr::null_mut()) };
-        if err < 0 {
-            return Err(AvError::new(ff, err));
-        }
-        let input = Input { ff, ctx };
+        Input::open_with(ff, path, Arc::default())
+    }
+
+    /// Come `open`; `stop` ferma chi scarica (anche mentre si apre: allora
+    /// l'apertura fallisce subito).
+    pub fn open_with(ff: &'static Ffmpeg, path: &Path, stop: Arc<AtomicBool>) -> Result<Input, AvError> {
+        let input = match rete::url_of(path) {
+            Some(url) => Input::open_url(ff, url, stop)?,
+            None => {
+                // uno zero nel nome: un file cosi' non puo' esserci
+                let name = CString::new(path.to_string_lossy().as_bytes())
+                    .map_err(|_| AvError { code: ffmpeg::AVERROR_ENOENT, text: "nome con uno zero".into() })?;
+                let mut ctx = ptr::null_mut();
+                // SAFETY: ctx nullo, il nome e' una stringa C valida
+                let err =
+                    unsafe { ff.format.avformat_open_input(&mut ctx, name.as_ptr(), ptr::null(), ptr::null_mut()) };
+                if err < 0 {
+                    return Err(AvError::new(ff, err));
+                }
+                Input { ff, ctx, network: None, stop }
+            }
+        };
         // SAFETY: contesto appena aperto
         let err = unsafe { ff.format.avformat_find_stream_info(input.ctx, ptr::null_mut()) };
         if err < 0 {
-            return Err(AvError::new(ff, err));
+            return Err(input.error(err));
         }
         Ok(input)
+    }
+
+    /// Un video in rete: il primo indirizzo lo apre NicoVideo, il resto
+    /// (i segmenti delle playlist) FFmpeg lo chiede a lui (rete.rs).
+    fn open_url(ff: &'static Ffmpeg, url: &str, stop: Arc<AtomicBool>) -> Result<Input, AvError> {
+        let network = |text: String| AvError { code: ffmpeg::AVERROR_NETWORK, text };
+        let opened = rete::open(ff, url, stop.clone()).map_err(network)?;
+        // SAFETY: allocato qui; il primo AVIO e' nostro (CUSTOM_IO), il Net
+        // vive quanto l'Input, che chiude il contesto prima di lasciarlo
+        unsafe {
+            let mut ctx = ff.format.avformat_alloc_context();
+            if ctx.is_null() {
+                rete::close(ff, opened.pb);
+                return Err(AvError::new(ff, ffmpeg::AVERROR_ENOMEM));
+            }
+            (*ctx).pb = opened.pb;
+            (*ctx).flags |= ffmpeg::AVFMT_FLAG_CUSTOM_IO;
+            opened.net.attach(ctx);
+            let mut options = opened.net.options();
+            let err = ff.format.avformat_open_input(&mut ctx, opened.name.as_ptr(), ptr::null(), &mut options);
+            ff.util.av_dict_free(&mut options);
+            if err < 0 {
+                // il contesto l'ha gia' liberato FFmpeg; l'AVIO no
+                rete::close(ff, opened.pb);
+                return Err(match opened.net.trouble() {
+                    Some(why) if err != ffmpeg::AVERROR_EXIT => network(why),
+                    _ => AvError::new(ff, err),
+                });
+            }
+            Ok(Input { ff, ctx, network: Some((opened.net, opened.pb)), stop })
+        }
+    }
+
+    /// L'errore `code`, col perche' della rete se e' stata lei.
+    fn error(&self, code: i32) -> AvError {
+        match self.network.as_ref().and_then(|(net, _)| net.trouble()) {
+            Some(text) if code != ffmpeg::AVERROR_EXIT => AvError { code: ffmpeg::AVERROR_NETWORK, text },
+            _ => AvError::new(self.ff, code),
+        }
+    }
+
+    /// Ferma chi scarica: lo si da' a chi usa l'Input.
+    pub fn stop(&self) -> Arc<AtomicBool> {
+        self.stop.clone()
+    }
+
+    /// E' in rete.
+    pub fn remote(&self) -> bool {
+        self.network.is_some()
     }
 
     /// I capitoli del file, in ordine, dall'inizio del file.
@@ -303,7 +379,7 @@ impl Input {
         match err {
             0 => Ok(true),
             ffmpeg::AVERROR_EOF => Ok(false),
-            e => Err(ffmpeg::error_text(self.ff, e)),
+            e => Err(self.error(e).text),
         }
     }
 
@@ -327,7 +403,7 @@ impl Input {
 const SEEK_MARGIN: f64 = 1.5;
 
 /// Una voce del dizionario di FFmpeg.
-unsafe fn dict(ff: &Ffmpeg, dict: *const ffmpeg::AVDictionary, key: &CStr) -> Option<String> {
+pub(crate) unsafe fn dict(ff: &Ffmpeg, dict: *const ffmpeg::AVDictionary, key: &CStr) -> Option<String> {
     // SAFETY: dizionario di FFmpeg (anche nullo), chiave C valida
     let entry = unsafe { ff.util.av_dict_get(dict, key.as_ptr(), ptr::null(), 0) };
     // SAFETY: voce del dizionario, con valore C valido

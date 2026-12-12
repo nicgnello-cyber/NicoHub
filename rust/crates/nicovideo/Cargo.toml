@@ -7,7 +7,12 @@ version = "0.1.0"
 license.workspace = true
 
 [dependencies]
+# HLS cifrato (AES-128): i segmenti si decifrano qui (rete.rs)
+aes = "0.9.4"
+# gli indirizzi incollati (Ctrl+V), come in NicoReader
+arboard = "3.6"
 bytemuck = { version = "1.25.2", features = ["derive"] }
+cbc = "0.2.1"
 # il suono: WASAPI su Windows, CoreAudio su macOS, ALSA su Linux
 cpal = "0.18.2"
 # la memoria (il volume, dove si era arrivati): un JSON nella cartella delle app Nico
@@ -19,8 +24,13 @@ nico-aspetto = { path = "../nico-aspetto" }
 nico-stile = { path = "../nico-stile" }
 pollster = "1.0.1"
 rfd = "0.17.2"
+# i flussi di rete (http, https, HLS) li scarica NicoVideo, non FFmpeg:
+# TLS in Rust (rustls, con ring: niente librerie del sistema, niente cmake),
+# con i certificati di Mozilla
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 winit = "0.30"
 
 # AV1 col processore: dav1d riscritto in Rust, come per le pagine AVIF di

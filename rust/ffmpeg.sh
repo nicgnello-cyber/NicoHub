@@ -18,7 +18,8 @@
 # niente.
 #
 # Le scelte: licenza LGPL (niente --enable-gpl, niente librerie esterne),
-# nessun programma, nessuna rete; i contenitori, i decodificatori e i
+# nessun programma, nessuna rete (i flussi http, https e HLS li scarica
+# NicoVideo e li passa a FFmpeg); i contenitori, i decodificatori e i
 # parser dei formati che si incontrano davvero, e niente altro: le librerie
 # restano piccole. In piu', per sistema, la decodifica sulla scheda video
 # (vedi crates/nicovideo/src/hardware.rs): D3D11VA su Windows, VideoToolbox
@@ -33,7 +34,9 @@ cd "$(dirname "$0")"
 versione=9.1
 commit=74e4393595cf2b5857f0da925c4e0dd74ea306e5
 
-demuxer=mov,matroska,avi,mpegts,mpegps,flv,ogg,wav,mp3,aac,ac3,eac3,flac,asf,ivf,m4v,h264,hevc,mpegvideo,truehd
+# hls: le playlist le legge FFmpeg, ma ogni indirizzo lo apre NicoVideo
+# (crates/nicovideo/src/rete.rs, in Rust con rustls): FFmpeg resta senza rete
+demuxer=mov,matroska,avi,mpegts,mpegps,flv,ogg,wav,mp3,aac,ac3,eac3,flac,asf,ivf,m4v,h264,hevc,mpegvideo,truehd,hls,webvtt
 # av1: quello di FFmpeg decodifica solo con la scheda video; col processore
 # l'AV1 lo decodifica NicoVideo con rav1d
 video=h264,hevc,vp8,vp9,av1,mpeg4,msmpeg4v3,mpeg2video,mpeg1video,mjpeg,theora,vc1,wmv3,wmv2,h263,flv,rawvideo

@@ -322,6 +322,13 @@ pub fn video(out: &Path, size: (u32, u32), scale: f32, power: wgpu::PowerPrefere
     let mut u = ui(now);
     u.hover = Some(Action::Open);
     studio.shot("video-errore", &u, broken, true)?;
+    // in rete: un video che si apre, e uno che non arriva
+    let opening = Status { opening: Some("Il porto.mp4 \u{b7} example.com"), ..Status::default() };
+    studio.shot("video-rete-apertura", &ui(now), opening, true)?;
+    let down = OpenError::new(Trouble::Network, "https://example.com/live/master.m3u8: HTTP 404");
+    let mut u = ui(now);
+    u.hover = Some(Action::Open);
+    studio.shot("video-rete-errore", &u, Status { problem: Some(&down), ..Status::default() }, true)?;
     // solo audio
     let audio = Status { title: Some("Concerto.flac"), position: 83.0, duration: Some(312.0), ..playing };
     studio.shot("video-audio", &ui(now), Status { audio_only: true, ..audio }, true)?;

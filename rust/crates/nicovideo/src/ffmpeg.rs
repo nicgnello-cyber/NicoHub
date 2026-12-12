@@ -183,6 +183,22 @@ pub const AVERROR_EACCES: i32 = -13;
 /// Dati senza senso: un formato che non si conosce, o un file rovinato.
 pub const AVERROR_INVALIDDATA: i32 = -(i32::from_le_bytes(*b"INDA"));
 
+/// Niente piu' memoria (AVERROR(ENOMEM): 12 su tutti e tre).
+pub const AVERROR_ENOMEM: i32 = -12;
+
+/// Lettura o scrittura che non va (AVERROR(EIO): 5 su tutti e tre).
+pub const AVERROR_EIO: i32 = -5;
+
+/// Non permesso (AVERROR(EPERM): 1 su tutti e tre).
+pub const AVERROR_EPERM: i32 = -1;
+
+/// Fermato da chi lo usa (AVERROR_EXIT).
+pub const AVERROR_EXIT: i32 = -(i32::from_le_bytes(*b"EXIT"));
+
+/// Non di FFmpeg ma di NicoVideo: un video in rete che non si scarica (il
+/// perche' sta nel testo).
+pub const AVERROR_NETWORK: i32 = -(i32::from_le_bytes(*b"NNET"));
+
 /// "Riprova dopo": il decodificatore vuole altri pacchetti (AVERROR(EAGAIN);
 /// EAGAIN vale 11 dappertutto tranne che su macOS, dove vale 35).
 pub const AVERROR_EAGAIN: i32 = if cfg!(target_os = "macos") { -35 } else { -11 };
@@ -199,6 +215,7 @@ pub(crate) mod tests {
         let name = file_name("avcodec", 63);
         assert!(["avcodec-63.dll", "libavcodec.63.dylib", "libavcodec.so.63"].contains(&name.as_str()));
         assert_eq!(AVERROR_EOF, -0x2046_4f45, "FFERRTAG('E','O','F',' ')");
+        assert_eq!(AVERROR_EXIT, -0x5449_5845, "FFERRTAG('E','X','I','T')");
     }
 
     /// Se FFmpeg c'e' (rust/ffmpeg.sh, o NICOVIDEO_FFMPEG), si carica. Nella

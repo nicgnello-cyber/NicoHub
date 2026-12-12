@@ -50,7 +50,10 @@ o trascinati nella finestra; V li fa girare e B le tracce audio, o si scelgono
 dal menu accanto al volume. - e + (o [ e ]) cambiano la velocita' senza
 cambiare l'altezza del suono, = o Backspace la riportano normale; Pagina su e
 Pagina giu' saltano fra i capitoli (segnati sulla barra del tempo); N e P
-aprono il video dopo e quello prima nella stessa cartella. NicoVideo ricorda il
+aprono il video dopo e quello prima nella stessa cartella. Si aprono anche i
+video in rete: si incolla l'indirizzo (Ctrl+V, Cmd+V su macOS) di un file MP4
+o MKV o di un flusso HLS (.m3u8, quello delle TV e di tanti siti, anche
+cifrato); NicoVideo lo scarica da se', in https. NicoVideo ricorda il
 volume e dove si era arrivati in ogni video, e riprende da li' (Home
 ricomincia).
 

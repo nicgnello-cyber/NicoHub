@@ -56,6 +56,8 @@ pub enum Trouble {
     Unreadable,
     /// Video o audio ci sono, ma in formati che non si sanno decodificare.
     Unsupported,
+    /// In rete: il server non risponde, o non da' il video.
+    Network,
     /// Altro: lo dice il dettaglio.
     Other,
 }
@@ -79,6 +81,7 @@ impl From<AvError> for OpenError {
             ffmpeg::AVERROR_ENOENT => Trouble::Missing,
             ffmpeg::AVERROR_EACCES => Trouble::Denied,
             ffmpeg::AVERROR_INVALIDDATA => Trouble::Unreadable,
+            ffmpeg::AVERROR_NETWORK => Trouble::Network,
             _ => Trouble::Other,
         };
         OpenError::new(trouble, e.text)
@@ -226,10 +229,22 @@ fn our_languages() -> &'static [&'static str] {
 }
 
 impl Player {
-    /// Apre `path`, fermo all'inizio (il primo fotogramma arriva subito).
+    /// Apre `path` (un file, o un indirizzo), fermo all'inizio (il primo
+    /// fotogramma arriva subito).
     pub fn open(path: &Path, sound: Sound) -> Result<Player, OpenError> {
+        Player::start(Player::input(path, Arc::default())?, path, sound)
+    }
+
+    /// Apre il file o l'indirizzo `path` per `start` (in rete ci vuole un
+    /// po': si puo' fare in un altro thread, e `stop` lo interrompe).
+    pub fn input(path: &Path, stop: Arc<AtomicBool>) -> Result<Input, OpenError> {
         let ff = ffmpeg::get().map_err(|e| OpenError::new(Trouble::NoFfmpeg, e))?;
-        let input = Input::open(ff, path)?;
+        Ok(Input::open_with(ff, path, stop)?)
+    }
+
+    /// Fa partire `input` (aperto da `input`), fermo all'inizio.
+    pub fn start(input: Input, path: &Path, sound: Sound) -> Result<Player, OpenError> {
+        let ff = ffmpeg::get().map_err(|e| OpenError::new(Trouble::NoFfmpeg, e))?;
         let (v, a) = (AVMediaType::AVMEDIA_TYPE_VIDEO, AVMediaType::AVMEDIA_TYPE_AUDIO);
         let (video, audio) = (input.best(v), input.best(a));
         let info = input.info(video, audio);
@@ -253,13 +268,15 @@ impl Player {
                 }
             },
         };
-        let quit = Arc::new(AtomicBool::new(false));
+        // chiudendo, si ferma anche chi scarica
+        let quit = input.stop();
         let shared_speed = Arc::new(AtomicU64::new(1.0f64.to_bits()));
         let mut threads = Vec::new();
         let (commands, command_rx) = mpsc::channel();
         // le tracce, e i sottotitoli da mostrare subito
         let tracks = input.tracks();
-        let files = sottotitoli::beside(path);
+        // in rete niente file accanto
+        let files = if input.remote() { Vec::new() } else { sottotitoli::beside(path) };
         let mut subtitles = default_subtitles(path, &files, &tracks, our_languages());
         let mut cues = Cues::default();
         if let Some(Chosen::File(i)) = subtitles {
@@ -1516,5 +1533,38 @@ mod tests {
         let not = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         assert_eq!(trouble(&not), Some(Trouble::Unreadable));
         assert_eq!(trouble(&sample("non-c-e.mp4")), Some(Trouble::Missing));
+    }
+
+    #[test]
+    fn i_video_in_rete() {
+        // un server sul computer stesso, con i video di prova: un MP4, e
+        // l'HLS (la playlist principale arrivandoci da un rimando, una con i
+        // segmenti cifrati, una a pezzi di MP4)
+        let Some(_) = crate::ffmpeg::tests::ffmpeg() else { return };
+        let base = crate::rete::tests::server(Path::new(env!("CARGO_MANIFEST_DIR")).join("prove"), true);
+        for name in ["prova.mp4", "rimando/hls/master.m3u8", "hls/cifrato/prova.m3u8", "hls/fmp4/prova.m3u8"] {
+            let url = PathBuf::from(format!("{base}{name}"));
+            let t0 = Instant::now();
+            let mut p = Player::open(&url, Sound::Off).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let duration = p.info.duration.unwrap_or_default();
+            assert!((duration - 2.0).abs() < 0.1, "{name}: dura {duration}");
+            assert!(p.info.video.is_some(), "{name}: il video");
+            until(&mut p, t0, |p, _| p.picture().is_some());
+            p.play(true, t0);
+            let at = t0 + Duration::from_millis(1000);
+            until(&mut p, at, |p, _| p.picture().is_some_and(|f| f.time >= 0.95));
+            // un salto: anche in un altro segmento
+            p.seek(1.5, at);
+            until(&mut p, at, |p, t| t.changed && p.picture().is_some_and(|f| f.time >= 1.49));
+            let time = p.picture().unwrap().time;
+            assert!((1.49..1.6).contains(&time), "{name}: il salto a {time}");
+        }
+        // che non c'e': colpa della rete, col perche'
+        let err = Player::open(&PathBuf::from(format!("{base}niente.mp4")), Sound::Off).err().unwrap();
+        assert_eq!(err.trouble, Trouble::Network);
+        assert!(err.detail.ends_with("HTTP 404"), "{}", err.detail);
+        // una playlist che punta a file del computer: non si aprono
+        let err = Player::open(&PathBuf::from(format!("{base}hls/furba.m3u8")), Sound::Off).err();
+        assert!(err.is_some(), "file:///etc/passwd non si apre");
     }
 }

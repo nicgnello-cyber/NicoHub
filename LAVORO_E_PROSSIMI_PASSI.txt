@@ -1430,10 +1430,34 @@ Il capitolo 7 ne tiene la memoria e i numeri.
         - [x] I salti: dopo un salto (e all'inizio) il video riparte da un
           fotogramma chiave (al piu' 100 pacchetti saltati): le registrazioni
           della TV che cominciano a meta' non mostrano fotogrammi rovinati.
-        - [ ] I flussi di rete (http, https, HLS).
+        - [x] I flussi di rete (rete.rs): http, https e HLS, incollando
+          l'indirizzo (Ctrl+V) o dalla riga di comando. FFmpeg resta senza
+          rete (niente TLS, niente OpenSSL): scarica NicoVideo, con ureq e
+          rustls (le chiavi con ring: aws-lc-rs vorrebbe cmake e un
+          compilatore C su ogni sistema), i certificati di Mozilla, il proxy
+          del sistema. FFmpeg legge le playlist (il demuxer hls, piu' webvtt
+          per i sottotitoli) ma vede solo nomi come file:nico/3.ts, e ogni
+          volta li chiede a NicoVideo (io_open): gli indirizzi nelle playlist
+          diventano nomi prima che FFmpeg le legga, e un nome che non e' fra
+          quelli dati non si apre (una playlist non legge i file del
+          computer: c'e' la prova). Cosi' FFmpeg fa le varianti, l'audio e i
+          sottotitoli a parte, i salti, le dirette, i pezzi di MP4
+          (EXT-X-MAP); i segmenti AES-128 li decifra NicoVideo (aes, cbc).
+          Ogni richiesta scarica in un thread, quattro mega avanti; chi legge
+          guarda ogni decimo di secondo se il video si e' chiuso. I salti nei
+          file con i pezzi (Range) sono richieste nuove; quelli piccoli in
+          avanti si leggono e si buttano. L'apertura va in un altro thread
+          (la finestra dice "Apro il video..."); se non arriva, si dice
+          perche' (HTTP 404...). Si ricorda dove si era arrivati nei video
+          con una durata, non nelle dirette. Prove: un server HTTP sul
+          computer stesso (pezzi, rimandi, 404, uno che non risponde mai) e
+          un HLS di prova in tre modi (crates/nicovideo/prove/hls).
         La copia dalla scheda in memoria costa qualcosa: piu' avanti si puo'
         dare alla finestra direttamente la texture della scheda (D3D11 e
-        Vulkan con wgpu, IOSurface su macOS).
+        Vulkan con wgpu, IOSurface su macOS). In rete, piu' avanti: DASH
+        (.mpd, vorrebbe libxml2 in FFmpeg), i certificati del sistema
+        (rustls-platform-verifier, per le reti aziendali col loro), la
+        scelta della qualita' a mano.
   5. Distribuzione (capitolo 5).
 
   Da decidere tu, quando vuoi:

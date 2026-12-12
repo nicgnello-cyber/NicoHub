@@ -23,6 +23,15 @@ pub const AV_PKT_FLAG_CORRUPT: i32 = 2;
 pub const AV_PKT_FLAG_DISCARD: i32 = 4;
 pub const AV_PKT_FLAG_TRUSTED: i32 = 8;
 pub const AV_PKT_FLAG_DISPOSABLE: i32 = 16;
+pub const AVIO_SEEKABLE_NORMAL: i32 = 1;
+pub const AVIO_SEEKABLE_TIME: i32 = 2;
+pub const AVSEEK_SIZE: i32 = 65536;
+pub const AVSEEK_FORCE: i32 = 131072;
+pub const AVIO_FLAG_READ: i32 = 1;
+pub const AVIO_FLAG_WRITE: i32 = 2;
+pub const AVIO_FLAG_READ_WRITE: i32 = 3;
+pub const AVIO_FLAG_NONBLOCK: i32 = 8;
+pub const AVIO_FLAG_DIRECT: i32 = 32768;
 pub const AV_NUM_DATA_POINTERS: i32 = 8;
 pub const AV_FRAME_FLAG_CORRUPT: i32 = 1;
 pub const AV_FRAME_FLAG_KEY: i32 = 2;
@@ -49,6 +58,21 @@ pub const AV_DISPOSITION_METADATA: i32 = 262144;
 pub const AV_DISPOSITION_DEPENDENT: i32 = 524288;
 pub const AV_DISPOSITION_STILL_IMAGE: i32 = 1048576;
 pub const AV_DISPOSITION_MULTILAYER: i32 = 2097152;
+pub const AVFMT_FLAG_GENPTS: i32 = 1;
+pub const AVFMT_FLAG_IGNIDX: i32 = 2;
+pub const AVFMT_FLAG_NONBLOCK: i32 = 4;
+pub const AVFMT_FLAG_IGNDTS: i32 = 8;
+pub const AVFMT_FLAG_NOFILLIN: i32 = 16;
+pub const AVFMT_FLAG_NOPARSE: i32 = 32;
+pub const AVFMT_FLAG_NOBUFFER: i32 = 64;
+pub const AVFMT_FLAG_CUSTOM_IO: i32 = 128;
+pub const AVFMT_FLAG_DISCARD_CORRUPT: i32 = 256;
+pub const AVFMT_FLAG_FLUSH_PACKETS: i32 = 512;
+pub const AVFMT_FLAG_BITEXACT: i32 = 1024;
+pub const AVFMT_FLAG_SORT_DTS: i32 = 65536;
+pub const AVFMT_FLAG_FAST_SEEK: i32 = 524288;
+pub const AVFMT_FLAG_AUTO_BSF: i32 = 2097152;
+pub const AVFMT_FLAG_LEGACY_ID3V2_COMM_KEYS: i32 = 4194304;
 pub const AVSEEK_FLAG_BACKWARD: i32 = 1;
 pub const AVSEEK_FLAG_BYTE: i32 = 2;
 pub const AVSEEK_FLAG_ANY: i32 = 4;
@@ -1363,26 +1387,137 @@ const _: () = {
         [::std::mem::offset_of!(AVCodecParameters, alpha_mode) - 176usize];
 };
 #[repr(C)]
-#[repr(align(8))]
 #[derive(Debug, Copy, Clone)]
 pub struct AVIOInterruptCB {
-    pub _bindgen_opaque_blob: [u64; 2usize],
+    pub callback:
+        ::std::option::Option<unsafe extern "C" fn(arg1: *mut ::std::os::raw::c_void) -> ::std::os::raw::c_int>,
+    pub opaque: *mut ::std::os::raw::c_void,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of AVIOInterruptCB"][::std::mem::size_of::<AVIOInterruptCB>() - 16usize];
     ["Alignment of AVIOInterruptCB"][::std::mem::align_of::<AVIOInterruptCB>() - 8usize];
+    ["Offset of field: AVIOInterruptCB::callback"][::std::mem::offset_of!(AVIOInterruptCB, callback) - 0usize];
+    ["Offset of field: AVIOInterruptCB::opaque"][::std::mem::offset_of!(AVIOInterruptCB, opaque) - 8usize];
 };
+pub mod AVIODataMarkerType {
+    pub type Type = ::std::os::raw::c_uint;
+    pub const AVIO_DATA_MARKER_HEADER: Type = 0;
+    pub const AVIO_DATA_MARKER_SYNC_POINT: Type = 1;
+    pub const AVIO_DATA_MARKER_BOUNDARY_POINT: Type = 2;
+    pub const AVIO_DATA_MARKER_UNKNOWN: Type = 3;
+    pub const AVIO_DATA_MARKER_TRAILER: Type = 4;
+    pub const AVIO_DATA_MARKER_FLUSH_POINT: Type = 5;
+}
 #[repr(C)]
-#[repr(align(8))]
 #[derive(Debug, Copy, Clone)]
 pub struct AVIOContext {
-    pub _bindgen_opaque_blob: [u64; 26usize],
+    pub av_class: *const AVClass,
+    pub buffer: *mut ::std::os::raw::c_uchar,
+    pub buffer_size: ::std::os::raw::c_int,
+    pub buf_ptr: *mut ::std::os::raw::c_uchar,
+    pub buf_end: *mut ::std::os::raw::c_uchar,
+    pub opaque: *mut ::std::os::raw::c_void,
+    pub read_packet: ::std::option::Option<
+        unsafe extern "C" fn(
+            opaque: *mut ::std::os::raw::c_void,
+            buf: *mut u8,
+            buf_size: ::std::os::raw::c_int,
+        ) -> ::std::os::raw::c_int,
+    >,
+    pub write_packet: ::std::option::Option<
+        unsafe extern "C" fn(
+            opaque: *mut ::std::os::raw::c_void,
+            buf: *const u8,
+            buf_size: ::std::os::raw::c_int,
+        ) -> ::std::os::raw::c_int,
+    >,
+    pub seek: ::std::option::Option<
+        unsafe extern "C" fn(opaque: *mut ::std::os::raw::c_void, offset: i64, whence: ::std::os::raw::c_int) -> i64,
+    >,
+    pub pos: i64,
+    pub eof_reached: ::std::os::raw::c_int,
+    pub error: ::std::os::raw::c_int,
+    pub write_flag: ::std::os::raw::c_int,
+    pub max_packet_size: ::std::os::raw::c_int,
+    pub min_packet_size: ::std::os::raw::c_int,
+    pub checksum: ::std::os::raw::c_ulong,
+    pub checksum_ptr: *mut ::std::os::raw::c_uchar,
+    pub update_checksum: ::std::option::Option<
+        unsafe extern "C" fn(
+            checksum: ::std::os::raw::c_ulong,
+            buf: *const u8,
+            size: ::std::os::raw::c_uint,
+        ) -> ::std::os::raw::c_ulong,
+    >,
+    pub read_pause: ::std::option::Option<
+        unsafe extern "C" fn(
+            opaque: *mut ::std::os::raw::c_void,
+            pause: ::std::os::raw::c_int,
+        ) -> ::std::os::raw::c_int,
+    >,
+    pub read_seek: ::std::option::Option<
+        unsafe extern "C" fn(
+            opaque: *mut ::std::os::raw::c_void,
+            stream_index: ::std::os::raw::c_int,
+            timestamp: i64,
+            flags: ::std::os::raw::c_int,
+        ) -> i64,
+    >,
+    pub seekable: ::std::os::raw::c_int,
+    pub direct: ::std::os::raw::c_int,
+    pub protocol_whitelist: *const ::std::os::raw::c_char,
+    pub protocol_blacklist: *const ::std::os::raw::c_char,
+    pub write_data_type: ::std::option::Option<
+        unsafe extern "C" fn(
+            opaque: *mut ::std::os::raw::c_void,
+            buf: *const u8,
+            buf_size: ::std::os::raw::c_int,
+            type_: AVIODataMarkerType::Type,
+            time: i64,
+        ) -> ::std::os::raw::c_int,
+    >,
+    pub ignore_boundary_point: ::std::os::raw::c_int,
+    pub buf_ptr_max: *mut ::std::os::raw::c_uchar,
+    pub bytes_read: i64,
+    pub bytes_written: i64,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of AVIOContext"][::std::mem::size_of::<AVIOContext>() - 208usize];
     ["Alignment of AVIOContext"][::std::mem::align_of::<AVIOContext>() - 8usize];
+    ["Offset of field: AVIOContext::av_class"][::std::mem::offset_of!(AVIOContext, av_class) - 0usize];
+    ["Offset of field: AVIOContext::buffer"][::std::mem::offset_of!(AVIOContext, buffer) - 8usize];
+    ["Offset of field: AVIOContext::buffer_size"][::std::mem::offset_of!(AVIOContext, buffer_size) - 16usize];
+    ["Offset of field: AVIOContext::buf_ptr"][::std::mem::offset_of!(AVIOContext, buf_ptr) - 24usize];
+    ["Offset of field: AVIOContext::buf_end"][::std::mem::offset_of!(AVIOContext, buf_end) - 32usize];
+    ["Offset of field: AVIOContext::opaque"][::std::mem::offset_of!(AVIOContext, opaque) - 40usize];
+    ["Offset of field: AVIOContext::read_packet"][::std::mem::offset_of!(AVIOContext, read_packet) - 48usize];
+    ["Offset of field: AVIOContext::write_packet"][::std::mem::offset_of!(AVIOContext, write_packet) - 56usize];
+    ["Offset of field: AVIOContext::seek"][::std::mem::offset_of!(AVIOContext, seek) - 64usize];
+    ["Offset of field: AVIOContext::pos"][::std::mem::offset_of!(AVIOContext, pos) - 72usize];
+    ["Offset of field: AVIOContext::eof_reached"][::std::mem::offset_of!(AVIOContext, eof_reached) - 80usize];
+    ["Offset of field: AVIOContext::error"][::std::mem::offset_of!(AVIOContext, error) - 84usize];
+    ["Offset of field: AVIOContext::write_flag"][::std::mem::offset_of!(AVIOContext, write_flag) - 88usize];
+    ["Offset of field: AVIOContext::max_packet_size"][::std::mem::offset_of!(AVIOContext, max_packet_size) - 92usize];
+    ["Offset of field: AVIOContext::min_packet_size"][::std::mem::offset_of!(AVIOContext, min_packet_size) - 96usize];
+    ["Offset of field: AVIOContext::checksum"][::std::mem::offset_of!(AVIOContext, checksum) - 104usize];
+    ["Offset of field: AVIOContext::checksum_ptr"][::std::mem::offset_of!(AVIOContext, checksum_ptr) - 112usize];
+    ["Offset of field: AVIOContext::update_checksum"][::std::mem::offset_of!(AVIOContext, update_checksum) - 120usize];
+    ["Offset of field: AVIOContext::read_pause"][::std::mem::offset_of!(AVIOContext, read_pause) - 128usize];
+    ["Offset of field: AVIOContext::read_seek"][::std::mem::offset_of!(AVIOContext, read_seek) - 136usize];
+    ["Offset of field: AVIOContext::seekable"][::std::mem::offset_of!(AVIOContext, seekable) - 144usize];
+    ["Offset of field: AVIOContext::direct"][::std::mem::offset_of!(AVIOContext, direct) - 148usize];
+    ["Offset of field: AVIOContext::protocol_whitelist"]
+        [::std::mem::offset_of!(AVIOContext, protocol_whitelist) - 152usize];
+    ["Offset of field: AVIOContext::protocol_blacklist"]
+        [::std::mem::offset_of!(AVIOContext, protocol_blacklist) - 160usize];
+    ["Offset of field: AVIOContext::write_data_type"][::std::mem::offset_of!(AVIOContext, write_data_type) - 168usize];
+    ["Offset of field: AVIOContext::ignore_boundary_point"]
+        [::std::mem::offset_of!(AVIOContext, ignore_boundary_point) - 176usize];
+    ["Offset of field: AVIOContext::buf_ptr_max"][::std::mem::offset_of!(AVIOContext, buf_ptr_max) - 184usize];
+    ["Offset of field: AVIOContext::bytes_read"][::std::mem::offset_of!(AVIOContext, bytes_read) - 192usize];
+    ["Offset of field: AVIOContext::bytes_written"][::std::mem::offset_of!(AVIOContext, bytes_written) - 200usize];
 };
 pub mod AVFrameSideDataType {
     pub type Type = ::std::os::raw::c_uint;
@@ -2741,6 +2876,8 @@ pub struct Avutil {
         errbuf: *mut ::std::os::raw::c_char,
         errbuf_size: usize,
     ) -> ::std::os::raw::c_int,
+    pub av_malloc: unsafe extern "C" fn(size: usize) -> *mut ::std::os::raw::c_void,
+    pub av_free: unsafe extern "C" fn(ptr: *mut ::std::os::raw::c_void),
     pub av_log_set_level: unsafe extern "C" fn(level: ::std::os::raw::c_int),
     pub av_channel_layout_default:
         unsafe extern "C" fn(ch_layout: *mut AVChannelLayout, nb_channels: ::std::os::raw::c_int),
@@ -2753,6 +2890,13 @@ pub struct Avutil {
         prev: *const AVDictionaryEntry,
         flags: ::std::os::raw::c_int,
     ) -> *mut AVDictionaryEntry,
+    pub av_dict_set: unsafe extern "C" fn(
+        pm: *mut *mut AVDictionary,
+        key: *const ::std::os::raw::c_char,
+        value: *const ::std::os::raw::c_char,
+        flags: ::std::os::raw::c_int,
+    ) -> ::std::os::raw::c_int,
+    pub av_dict_free: unsafe extern "C" fn(m: *mut *mut AVDictionary),
     pub av_frame_alloc: unsafe extern "C" fn() -> *mut AVFrame,
     pub av_frame_free: unsafe extern "C" fn(frame: *mut *mut AVFrame),
     pub av_frame_ref: unsafe extern "C" fn(dst: *mut AVFrame, src: *const AVFrame) -> ::std::os::raw::c_int,
@@ -2792,12 +2936,16 @@ impl Avutil {
         let __library = library.into();
         let avutil_version = __library.get(b"avutil_version\0").map(|sym| *sym)?;
         let av_strerror = __library.get(b"av_strerror\0").map(|sym| *sym)?;
+        let av_malloc = __library.get(b"av_malloc\0").map(|sym| *sym)?;
+        let av_free = __library.get(b"av_free\0").map(|sym| *sym)?;
         let av_log_set_level = __library.get(b"av_log_set_level\0").map(|sym| *sym)?;
         let av_channel_layout_default = __library.get(b"av_channel_layout_default\0").map(|sym| *sym)?;
         let av_channel_layout_uninit = __library.get(b"av_channel_layout_uninit\0").map(|sym| *sym)?;
         let av_buffer_ref = __library.get(b"av_buffer_ref\0").map(|sym| *sym)?;
         let av_buffer_unref = __library.get(b"av_buffer_unref\0").map(|sym| *sym)?;
         let av_dict_get = __library.get(b"av_dict_get\0").map(|sym| *sym)?;
+        let av_dict_set = __library.get(b"av_dict_set\0").map(|sym| *sym)?;
+        let av_dict_free = __library.get(b"av_dict_free\0").map(|sym| *sym)?;
         let av_frame_alloc = __library.get(b"av_frame_alloc\0").map(|sym| *sym)?;
         let av_frame_free = __library.get(b"av_frame_free\0").map(|sym| *sym)?;
         let av_frame_ref = __library.get(b"av_frame_ref\0").map(|sym| *sym)?;
@@ -2813,12 +2961,16 @@ impl Avutil {
             __library,
             avutil_version,
             av_strerror,
+            av_malloc,
+            av_free,
             av_log_set_level,
             av_channel_layout_default,
             av_channel_layout_uninit,
             av_buffer_ref,
             av_buffer_unref,
             av_dict_get,
+            av_dict_set,
+            av_dict_free,
             av_frame_alloc,
             av_frame_free,
             av_frame_ref,
@@ -2839,6 +2991,12 @@ impl Avutil {
         &self, errnum: ::std::os::raw::c_int, errbuf: *mut ::std::os::raw::c_char, errbuf_size: usize,
     ) -> ::std::os::raw::c_int {
         (self.av_strerror)(errnum, errbuf, errbuf_size)
+    }
+    pub unsafe fn av_malloc(&self, size: usize) -> *mut ::std::os::raw::c_void {
+        (self.av_malloc)(size)
+    }
+    pub unsafe fn av_free(&self, ptr: *mut ::std::os::raw::c_void) {
+        (self.av_free)(ptr)
     }
     pub unsafe fn av_log_set_level(&self, level: ::std::os::raw::c_int) {
         (self.av_log_set_level)(level)
@@ -2862,6 +3020,15 @@ impl Avutil {
         flags: ::std::os::raw::c_int,
     ) -> *mut AVDictionaryEntry {
         (self.av_dict_get)(m, key, prev, flags)
+    }
+    pub unsafe fn av_dict_set(
+        &self, pm: *mut *mut AVDictionary, key: *const ::std::os::raw::c_char, value: *const ::std::os::raw::c_char,
+        flags: ::std::os::raw::c_int,
+    ) -> ::std::os::raw::c_int {
+        (self.av_dict_set)(pm, key, value, flags)
+    }
+    pub unsafe fn av_dict_free(&self, m: *mut *mut AVDictionary) {
+        (self.av_dict_free)(m)
     }
     pub unsafe fn av_frame_alloc(&self) -> *mut AVFrame {
         (self.av_frame_alloc)()
@@ -3078,7 +3245,36 @@ impl Avcodec {
 
 pub struct Avformat {
     __library: ::libloading::Library,
+    pub avio_alloc_context: unsafe extern "C" fn(
+        buffer: *mut ::std::os::raw::c_uchar,
+        buffer_size: ::std::os::raw::c_int,
+        write_flag: ::std::os::raw::c_int,
+        opaque: *mut ::std::os::raw::c_void,
+        read_packet: ::std::option::Option<
+            unsafe extern "C" fn(
+                opaque: *mut ::std::os::raw::c_void,
+                buf: *mut u8,
+                buf_size: ::std::os::raw::c_int,
+            ) -> ::std::os::raw::c_int,
+        >,
+        write_packet: ::std::option::Option<
+            unsafe extern "C" fn(
+                opaque: *mut ::std::os::raw::c_void,
+                buf: *const u8,
+                buf_size: ::std::os::raw::c_int,
+            ) -> ::std::os::raw::c_int,
+        >,
+        seek: ::std::option::Option<
+            unsafe extern "C" fn(
+                opaque: *mut ::std::os::raw::c_void,
+                offset: i64,
+                whence: ::std::os::raw::c_int,
+            ) -> i64,
+        >,
+    ) -> *mut AVIOContext,
+    pub avio_context_free: unsafe extern "C" fn(s: *mut *mut AVIOContext),
     pub avformat_version: unsafe extern "C" fn() -> ::std::os::raw::c_uint,
+    pub avformat_alloc_context: unsafe extern "C" fn() -> *mut AVFormatContext,
     pub avformat_open_input: unsafe extern "C" fn(
         ps: *mut *mut AVFormatContext,
         url: *const ::std::os::raw::c_char,
@@ -3120,7 +3316,10 @@ impl Avformat {
         L: Into<::libloading::Library>,
     {
         let __library = library.into();
+        let avio_alloc_context = __library.get(b"avio_alloc_context\0").map(|sym| *sym)?;
+        let avio_context_free = __library.get(b"avio_context_free\0").map(|sym| *sym)?;
         let avformat_version = __library.get(b"avformat_version\0").map(|sym| *sym)?;
+        let avformat_alloc_context = __library.get(b"avformat_alloc_context\0").map(|sym| *sym)?;
         let avformat_open_input = __library.get(b"avformat_open_input\0").map(|sym| *sym)?;
         let avformat_find_stream_info = __library.get(b"avformat_find_stream_info\0").map(|sym| *sym)?;
         let av_find_best_stream = __library.get(b"av_find_best_stream\0").map(|sym| *sym)?;
@@ -3130,7 +3329,10 @@ impl Avformat {
         let avformat_index_get_entries_count = __library.get(b"avformat_index_get_entries_count\0").map(|sym| *sym)?;
         Ok(Avformat {
             __library,
+            avio_alloc_context,
+            avio_context_free,
             avformat_version,
+            avformat_alloc_context,
             avformat_open_input,
             avformat_find_stream_info,
             av_find_best_stream,
@@ -3140,8 +3342,41 @@ impl Avformat {
             avformat_index_get_entries_count,
         })
     }
+    pub unsafe fn avio_alloc_context(
+        &self, buffer: *mut ::std::os::raw::c_uchar, buffer_size: ::std::os::raw::c_int,
+        write_flag: ::std::os::raw::c_int, opaque: *mut ::std::os::raw::c_void,
+        read_packet: ::std::option::Option<
+            unsafe extern "C" fn(
+                opaque: *mut ::std::os::raw::c_void,
+                buf: *mut u8,
+                buf_size: ::std::os::raw::c_int,
+            ) -> ::std::os::raw::c_int,
+        >,
+        write_packet: ::std::option::Option<
+            unsafe extern "C" fn(
+                opaque: *mut ::std::os::raw::c_void,
+                buf: *const u8,
+                buf_size: ::std::os::raw::c_int,
+            ) -> ::std::os::raw::c_int,
+        >,
+        seek: ::std::option::Option<
+            unsafe extern "C" fn(
+                opaque: *mut ::std::os::raw::c_void,
+                offset: i64,
+                whence: ::std::os::raw::c_int,
+            ) -> i64,
+        >,
+    ) -> *mut AVIOContext {
+        (self.avio_alloc_context)(buffer, buffer_size, write_flag, opaque, read_packet, write_packet, seek)
+    }
+    pub unsafe fn avio_context_free(&self, s: *mut *mut AVIOContext) {
+        (self.avio_context_free)(s)
+    }
     pub unsafe fn avformat_version(&self) -> ::std::os::raw::c_uint {
         (self.avformat_version)()
+    }
+    pub unsafe fn avformat_alloc_context(&self) -> *mut AVFormatContext {
+        (self.avformat_alloc_context)()
     }
     pub unsafe fn avformat_open_input(
         &self, ps: *mut *mut AVFormatContext, url: *const ::std::os::raw::c_char, fmt: *const AVInputFormat,

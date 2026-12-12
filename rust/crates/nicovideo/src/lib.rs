@@ -15,6 +15,7 @@
 //! - luce: l'HDR (PQ, HLG) e i colori larghi su uno schermo normale;
 //! - motore: la riproduzione, con i suoi thread, i salti, la fine;
 //! - orologio: il tempo del video, che segue l'audio;
+//! - rete: i video in rete (http, https, HLS), scaricati in Rust per FFmpeg;
 //! - suono e ricampiona: l'uscita audio e il formato che vuole;
 //! - velocita: l'audio piu' veloce o piu' lento senza cambiare l'altezza;
 //! - schermo: il video sulla scheda video (YUV in RGB, la luce, il
@@ -34,6 +35,7 @@ pub mod media;
 pub mod memoria;
 pub mod motore;
 pub mod orologio;
+pub mod rete;
 pub mod ricampiona;
 pub mod schermo;
 pub mod sottotitoli;

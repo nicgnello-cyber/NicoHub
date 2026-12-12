@@ -25,7 +25,7 @@ fn main() {
     // fra gli argomenti (vedi finder.rs)
     #[cfg(target_os = "macos")]
     finder::install(event_loop.create_proxy());
-    let mut app = finestra::VideoApp::new(first);
+    let mut app = finestra::VideoApp::new(first, event_loop.create_proxy());
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("NicoVideo: {e}");
         std::process::exit(1);

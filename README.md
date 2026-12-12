@@ -51,8 +51,11 @@ audio tracks, or pick them from the menu next to the volume. - and + (or [
 and ]) change the speed without changing the pitch, = or Backspace bring it
 back to normal; Page Up and Page Down jump between chapters (marked on the
 time bar); N and P open the next and previous video in the same folder.
-NicoVideo remembers the volume and where you left each video, and resumes
-from there (Home starts over).
+Videos on the web open too: paste the link (Ctrl+V, Cmd+V on macOS) of an
+MP4 or MKV file or of an HLS stream (.m3u8, the format of TV channels and
+many sites, encrypted ones included); NicoVideo downloads it itself, over
+https. NicoVideo remembers the volume and where you left each video, and
+resumes from there (Home starts over).
 
 | System | NicoHub |
 |---|---|

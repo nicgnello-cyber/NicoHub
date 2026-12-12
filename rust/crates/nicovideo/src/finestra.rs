@@ -7,18 +7,24 @@
 //! a destra e a sinistra 5 secondi (J e L dieci); su e giu' il volume; M
 //! zittisce; F (o un doppio clic) lo schermo intero, Esc ne esce; Ctrl+O (Cmd
 //! su macOS) apre un video. Un video si apre anche trascinandolo nella
-//! finestra.
+//! finestra, o incollando il suo indirizzo (Ctrl+V): in rete l'apertura
+//! (che puo' volerci qualche secondo) va in un altro thread, e la finestra
+//! intanto risponde.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use fumetto_render::{Gpu, Overlay, wgpu};
 use nico_aspetto::Aspetto;
 use nico_aspetto::lingua::t;
 use nicovideo::cartella::{self, EXTENSIONS};
+use nicovideo::media::Input;
 use nicovideo::memoria::Memoria;
 use nicovideo::motore::{OpenError, Player, Sound, Trouble};
+use nicovideo::rete;
 use nicovideo::schermo::Screen;
 use nicovideo::sottotitoli::{Bitmap, Content};
 use nicovideo::stato::{Action, Drag, SPEED_STEP, Ui, VOLUME_STEP, clock_text, speed_text};
@@ -26,7 +32,7 @@ use nicovideo::ui::{self, Drawn, Status, Tracks, View, fraction};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, StartCause, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Fullscreen, Window, WindowId};
 
@@ -54,11 +60,30 @@ struct Gfx {
     screen: Screen,
 }
 
-/// Cosa sveglia l'app da fuori: i file aperti dal Finder (macOS).
+/// Cosa sveglia l'app da fuori: i file aperti dal Finder (macOS), un video
+/// in rete che si e' aperto (o non si apre).
 #[derive(Debug)]
 pub enum UserEvent {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Finder,
+    Opened,
+}
+
+/// Il nome di un video: quello del file, o quello dell'indirizzo.
+fn name_of(path: &Path) -> String {
+    match rete::url_of(path) {
+        Some(url) => rete::title(url),
+        None => path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+    }
+}
+
+/// Un video in rete che si sta aprendo, in un altro thread.
+struct Opening {
+    path: PathBuf,
+    name: String,
+    /// Per lasciar perdere (se intanto se ne apre un altro).
+    stop: Arc<AtomicBool>,
+    done: Receiver<Result<Input, OpenError>>,
 }
 
 pub struct VideoApp {
@@ -87,10 +112,13 @@ pub struct VideoApp {
     /// arrivati), e dove sta.
     memory: Memoria,
     memory_path: Option<PathBuf>,
+    opening: Option<Opening>,
+    /// Per svegliare la finestra da un altro thread.
+    proxy: EventLoopProxy<UserEvent>,
 }
 
 impl VideoApp {
-    pub fn new(first: Option<PathBuf>) -> VideoApp {
+    pub fn new(first: Option<PathBuf>, proxy: EventLoopProxy<UserEvent>) -> VideoApp {
         let look = Aspetto::path();
         let chosen = look.as_deref().and_then(Aspetto::load).unwrap_or_default();
         nico_stile::set_theme(chosen.theme);
@@ -110,6 +138,8 @@ impl VideoApp {
             neighbours: (None, None),
             memory,
             memory_path,
+            opening: None,
+            proxy,
             drawn: None,
             cursor: (0.0, 0.0),
             modifiers: ModifiersState::empty(),
@@ -147,15 +177,65 @@ impl VideoApp {
     }
 
     fn open(&mut self, path: &Path) {
-        let now = Instant::now();
         self.remember();
         self.player = None;
+        self.problem = None;
         self.ui.menu = false;
         self.images.clear();
         if let Some(g) = &mut self.gfx {
             g.screen.clear();
         }
-        match Player::open(path, Sound::Device) {
+        self.give_up_opening();
+        let name = name_of(path);
+        if let Some(g) = &self.gfx {
+            g.window.set_title(&format!("{name} \u{2014} NicoVideo"));
+        }
+        // la cartella come playlist: solo per i file
+        self.neighbours = match rete::url_of(path) {
+            Some(_) => (None, None),
+            None => (cartella::neighbour(path, false), cartella::neighbour(path, true)),
+        };
+        if rete::url_of(path).is_some() {
+            // in rete: in un altro thread, che sveglia la finestra quando ha
+            // finito
+            let stop = Arc::new(AtomicBool::new(false));
+            let (tx, done) = mpsc::channel();
+            let (owned, halt, proxy) = (path.to_owned(), stop.clone(), self.proxy.clone());
+            let spawned = std::thread::Builder::new().name("apertura".into()).spawn(move || {
+                let _ = tx.send(Player::input(&owned, halt));
+                let _ = proxy.send_event(UserEvent::Opened);
+            });
+            match spawned {
+                Ok(_) => self.opening = Some(Opening { path: path.to_owned(), name, stop, done }),
+                Err(e) => self.problem = Some(OpenError::new(Trouble::Other, e.to_string())),
+            }
+            self.ui.moved(Instant::now());
+            self.request_redraw();
+            return;
+        }
+        self.start(path, Player::input(path, Arc::default()));
+    }
+
+    /// Lascia perdere il video in rete che si stava aprendo.
+    fn give_up_opening(&mut self) {
+        if let Some(o) = self.opening.take() {
+            o.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Il video in rete aperto nell'altro thread, se ha finito.
+    fn opened(&mut self) {
+        let Some(o) = &self.opening else { return };
+        let Ok(input) = o.done.try_recv() else { return };
+        let path = o.path.clone();
+        self.opening = None;
+        self.start(&path, input);
+    }
+
+    /// Fa partire il video aperto (o dice perche' non si apre).
+    fn start(&mut self, path: &Path, input: Result<Input, OpenError>) {
+        let now = Instant::now();
+        match input.and_then(|input| Player::start(input, path, Sound::Device)) {
             Ok(mut player) => {
                 player.set_volume(self.ui.gain());
                 // da dove lo si era lasciato
@@ -175,12 +255,25 @@ impl VideoApp {
                 self.problem = Some(e);
             }
         }
-        self.neighbours = (cartella::neighbour(path, false), cartella::neighbour(path, true));
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        if let Some(g) = &self.gfx {
-            g.window.set_title(&format!("{name} \u{2014} NicoVideo"));
-        }
         self.ui.moved(now);
+        self.request_redraw();
+    }
+
+    /// Ctrl+V: l'indirizzo di un video (o il percorso di un file) negli
+    /// appunti.
+    fn paste(&mut self) {
+        let text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default();
+        if let Some(url) = rete::from_text(&text) {
+            self.open(&PathBuf::from(url));
+            return;
+        }
+        let path = PathBuf::from(text.trim());
+        if !text.trim().is_empty() && path.is_file() {
+            self.take(&path);
+            return;
+        }
+        let said = t("Negli appunti non c'è l'indirizzo di un video", "The clipboard doesn’t hold a video link");
+        self.ui.say(said.to_owned(), Instant::now());
         self.request_redraw();
     }
 
@@ -190,7 +283,9 @@ impl VideoApp {
         if self.player.is_some() {
             dialog = dialog.add_filter(t("Sottotitoli", "Subtitles"), SUBTITLES);
         }
-        if let Some(dir) = self.player.as_ref().and_then(|p| p.path.parent()) {
+        if let Some(dir) =
+            self.player.as_ref().filter(|p| rete::url_of(&p.path).is_none()).and_then(|p| p.path.parent())
+        {
             dialog = dialog.set_directory(dir);
         }
         if let Some(g) = &self.gfx {
@@ -419,8 +514,10 @@ impl VideoApp {
             Key::Named(NamedKey::Escape) if self.ui.fullscreen => self.toggle_fullscreen(),
             Key::Character(c) => match c.to_lowercase().as_str() {
                 "o" if command => self.choose(),
+                "v" if command => self.paste(),
                 "q" | "w" if command => {
                     self.remember();
+                    self.give_up_opening();
                     event_loop.exit();
                 }
                 "k" => self.toggle_play(),
@@ -504,12 +601,7 @@ impl VideoApp {
         };
         let size = (g.config.width, g.config.height);
         let view = View { size: (size.0 as f32, size.1 as f32), scale };
-        let title = self.player.as_ref().map(|p| {
-            p.info
-                .title
-                .clone()
-                .unwrap_or_else(|| p.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
-        });
+        let title = self.player.as_ref().map(|p| p.info.title.clone().unwrap_or_else(|| name_of(&p.path)));
         // le tracce, e i sottotitoli di adesso: il testo all'interfaccia, le
         // immagini alla scheda video (solo quando cambiano)
         let (audio, audio_on) = self.player.as_ref().map(Player::audio_tracks).unwrap_or_default();
@@ -543,6 +635,7 @@ impl VideoApp {
             playing: self.player.as_ref().is_some_and(Player::playing),
             audio_only: self.player.as_ref().is_some_and(|p| p.info.video.is_none()),
             problem: self.problem.as_ref(),
+            opening: self.opening.as_ref().map(|o| o.name.as_str()),
             subtitles: text.as_deref(),
             tracks: self.player.is_some().then_some(Tracks {
                 audio: &audio,
@@ -625,10 +718,12 @@ fn gfx(window: Arc<Window>) -> Result<Gfx, String> {
 }
 
 impl ApplicationHandler<UserEvent> for VideoApp {
-    /// I video aperti dal Finder mentre NicoVideo gira (macOS).
+    /// I video aperti dal Finder mentre NicoVideo gira (macOS); un video in
+    /// rete che ha finito di aprirsi.
     fn user_event(&mut self, _: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::Finder => self.take_from_finder(),
+            UserEvent::Opened => self.opened(),
         }
     }
 
@@ -674,6 +769,7 @@ impl ApplicationHandler<UserEvent> for VideoApp {
         match event {
             WindowEvent::CloseRequested => {
                 self.remember();
+                self.give_up_opening();
                 event_loop.exit();
             }
             WindowEvent::Resized(size) => {
