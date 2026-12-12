@@ -16,8 +16,9 @@ use fumetto_render::{Align, Face, Layer, Measure, Rect, Scene, Text};
 use nico_aspetto::lingua::t;
 use nico_stile::{Icon, button, caps, draw_icon, fit, pal, panel, radius, size};
 
+use crate::media::Chapter;
 use crate::motore::{OpenError, Trouble};
-use crate::stato::{Action, Drag, Ui, clock_text};
+use crate::stato::{Action, Drag, Ui, clock_text, speed_text};
 
 /// La finestra: la sua misura in pixel, e quanti pixel per punto.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,6 +44,14 @@ pub struct Status<'a> {
     /// Le tracce fra cui scegliere (`None`: niente da scegliere, e niente
     /// tasto).
     pub tracks: Option<Tracks<'a>>,
+    /// La velocita' (0 o 1: normale, non si scrive).
+    pub speed: f64,
+    /// Un messaggio in alto (la velocita' cambiata, la traccia scelta...).
+    pub message: Option<&'a str>,
+    /// I capitoli: tacche sulla barra del tempo, e il nome sotto il mouse.
+    pub chapters: &'a [Chapter],
+    /// C'e' un video prima, e uno dopo, nella stessa cartella.
+    pub neighbours: (bool, bool),
 }
 
 /// Le tracce fra cui scegliere nel menu, per nome, e quelle scelte.
@@ -123,7 +132,9 @@ pub fn draw(ui: &Ui, status: Status, view: View, controls: bool, m: &mut dyn Mea
         if status.audio_only {
             listening(&mut l, status, view, m);
         }
-        if let Some(text) = status.subtitles {
+        // con il menu delle tracce aperto (si sta scegliendo) i sottotitoli
+        // non si vedono: starebbero sotto il menu
+        if let Some(text) = status.subtitles.filter(|_| !(controls && ui.menu)) {
             captions(&mut l, text, view, controls, m);
         }
         if controls {
@@ -137,9 +148,23 @@ pub fn draw(ui: &Ui, status: Status, view: View, controls: bool, m: &mut dyn Mea
             }
         }
     }
+    if let Some(text) = status.message {
+        message(&mut top, text, view, m);
+    }
     d.scene.layers.push(l);
     d.scene.layers.push(top);
     d
+}
+
+/// Un messaggio in alto al centro, sopra tutto.
+fn message(l: &mut Layer, text: &str, view: View, m: &mut dyn Measure) {
+    let s = view.scale;
+    let text = Text::new(text, Face::Sans, size::LEAD * s, pal().ink).weight(500);
+    let text = fit(m, text, view.size.0 - 80.0 * s);
+    let (w, h) = ((m.width(&text) + 36.0 * s).round(), (40.0 * s).round());
+    let (x, y) = (((view.size.0 - w) / 2.0).round(), (16.0 * s).round());
+    panel(l, [x, y, w, h], radius::LARGE * s, s);
+    l.texts.push(text.boxed(w, Align::Center).on_baseline(x, y + h / 2.0 + 5.0 * s));
 }
 
 /// Un tasto con l'icona: velato sotto il mouse.
@@ -152,6 +177,18 @@ fn key(l: &mut Layer, d: &mut Drawn, ui: &Ui, icon: Icon, [x, y]: [f32; 2], s: f
     }
     draw_icon(l, icon, x + side / 2.0, y + side / 2.0, s * 1.15, p.ink_f);
     d.spots.push((rect, action));
+}
+
+/// Un tasto con l'icona, o la sola icona sbiadita se non fa niente (il
+/// video dopo l'ultimo della cartella).
+fn key_or_off(l: &mut Layer, d: &mut Drawn, ui: &Ui, icon: Icon, at: [f32; 2], s: f32, action: Option<Action>) {
+    match action {
+        Some(action) => key(l, d, ui, icon, at, s, action),
+        None => {
+            let side = (KEY * s).round();
+            draw_icon(l, icon, at[0] + side / 2.0, at[1] + side / 2.0, s * 1.15, pal().tick);
+        }
+    }
 }
 
 /// Una barra (del tempo o del volume): la traccia, la parte fatta e la
@@ -186,18 +223,35 @@ fn bar(
     let pad = (8.0 * s).round();
     let side = (KEY * s).round();
     let top = y + ((h - side) / 2.0).round();
-    // a sinistra: avanti o pausa, poi il tempo
+    // a sinistra: avanti o pausa (fra il video prima e quello dopo, se la
+    // cartella ne ha altri), poi il tempo
     let play = if status.playing { Icon::Pause } else { Icon::Play };
-    key(l, d, ui, play, [x + pad, top], s, Action::PlayPause);
+    let mut kx = x + pad;
+    let (prev, next) = status.neighbours;
+    let folder = prev || next;
+    if folder {
+        key_or_off(l, d, ui, Icon::Prev, [kx, top], s, prev.then_some(Action::Previous));
+        kx += side;
+    }
+    key(l, d, ui, play, [kx, top], s, Action::PlayPause);
+    kx += side;
+    if folder {
+        key_or_off(l, d, ui, Icon::Next, [kx, top], s, next.then_some(Action::Next));
+        kx += side;
+    }
     let long = status.duration.is_some_and(|d| d >= 3600.0);
     let now_text = clock_text(status.position, long);
-    let text = match status.duration {
+    let mut text = match status.duration {
         Some(total) => format!("{now_text} / {}", clock_text(total, long)),
         None => now_text,
     };
+    // un'altra velocita': accanto al tempo
+    if status.speed > 0.0 && (status.speed - 1.0).abs() > 1e-6 {
+        text = format!("{text} · {}", speed_text(status.speed));
+    }
     let time = Text::new(text, Face::Sans, size::SMALL * s, p.ink).tabular();
     let tw = m.width(&time).ceil();
-    let tx = x + pad + side + 10.0 * s;
+    let tx = kx + 10.0 * s;
     l.texts.push(time.on_baseline(tx, y + h / 2.0 + 4.0 * s));
     // a destra: lo schermo intero, il volume
     let full = if ui.fullscreen { Icon::FullExit } else { Icon::Full };
@@ -232,12 +286,23 @@ fn bar(
         let seek = [sx, y, sw, h];
         let hovering = ui.hover == Some(Action::Seek) || ui.drag == Some(Drag::Seek);
         track(l, seek, (status.position / total) as f32, hovering, s);
+        // i capitoli: una tacca dove comincia ognuno (non il primo, all'inizio)
+        let (tick_w, tick_h) = ((2.0 * s).round().max(1.0), (12.0 * s).round());
+        for c in status.chapters.iter().filter(|c| c.start > 0.0 && c.start < total) {
+            let tx = (sx + sw * (c.start / total) as f32 - tick_w / 2.0).round();
+            l.rects.push(Rect::new(tx, (y + (h - tick_h) / 2.0).round(), tick_w, tick_h, pal().tick));
+        }
         d.spots.push((seek, Action::Seek));
         d.seek = Some(seek);
         // sopra la barra: a che punto si salterebbe
         if let Some((mx, _)) = ui.mouse.filter(|_| hovering) {
             let at = crate::ui::fraction(seek, mx) as f64 * total;
-            tip(l, &clock_text(at, long), mx, y - 8.0 * s, view, m);
+            let chapter = status.chapters.iter().rev().find(|c| c.start <= at).and_then(|c| c.title.as_deref());
+            let text = match chapter {
+                Some(title) => format!("{} · {title}", clock_text(at, long)),
+                None => clock_text(at, long),
+            };
+            tip(l, &text, mx, y - 8.0 * s, view, m);
         }
     }
     menu_key
@@ -566,6 +631,58 @@ mod tests {
     }
 
     #[test]
+    fn la_velocita_accanto_al_tempo_e_il_messaggio_in_alto() {
+        let ui = Ui::new(Aspetto::default(), Instant::now());
+        let status = Status { speed: 1.5, message: Some("Velocità 1,5×"), ..playing() };
+        let d = draw(&ui, status, VIEW, false, &mut Estimate);
+        // senza controlli il messaggio c'e' lo stesso
+        assert!(texts(&d).iter().any(|t| t == "Velocità 1,5×"));
+        let d = draw(&ui, status, VIEW, true, &mut Estimate);
+        assert!(texts(&d).iter().any(|t| t.ends_with(&format!("· {}", speed_text(1.5)))), "{:?}", texts(&d));
+        // a velocita' normale non si scrive
+        let d = draw(&ui, Status { speed: 1.0, ..playing() }, VIEW, true, &mut Estimate);
+        assert!(!texts(&d).iter().any(|t| t.contains('×')));
+    }
+
+    #[test]
+    fn i_capitoli_sulla_barra_del_tempo() {
+        let mut ui = Ui::new(Aspetto::default(), Instant::now());
+        let chapters = [
+            Chapter { start: 0.0, title: Some("Inizio".into()) },
+            Chapter { start: 150.0, title: Some("Il duello".into()) },
+        ];
+        let status = Status { chapters: &chapters, ..playing() };
+        let d = draw(&ui, status, VIEW, true, &mut Estimate);
+        // il mouse a tre quarti della barra: nel secondo capitolo
+        let seek = d.seek.unwrap();
+        ui.hover = Some(Action::Seek);
+        ui.mouse = Some((seek[0] + seek[2] * 0.75, seek[1] + seek[3] / 2.0));
+        let d = draw(&ui, status, VIEW, true, &mut Estimate);
+        assert!(texts(&d).iter().any(|t| t == "3:45 · Il duello"), "{:?}", texts(&d));
+        // una tacca a meta' (il primo capitolo, all'inizio, no)
+        let p = nico_stile::pal();
+        let ticks: Vec<_> = d.scene.layers[0].rects.iter().filter(|r| r.top == p.tick && r.h == 12.0).collect();
+        assert_eq!(ticks.len(), 1);
+        assert!((ticks[0].x + 1.0 - (seek[0] + seek[2] / 2.0)).abs() <= 1.0);
+    }
+
+    #[test]
+    fn il_video_prima_e_quello_dopo() {
+        let ui = Ui::new(Aspetto::default(), Instant::now());
+        // da solo nella cartella: niente tasti
+        let d = draw(&ui, playing(), VIEW, true, &mut Estimate);
+        assert!(!d.spots.iter().any(|(_, a)| matches!(a, Action::Previous | Action::Next)));
+        // il primo di una cartella: dopo si', prima no (sbiadito, non si clicca)
+        let d = draw(&ui, Status { neighbours: (false, true), ..playing() }, VIEW, true, &mut Estimate);
+        let (x, y) = center(&d, Action::Next);
+        assert_eq!(d.hit(x, y), Some(Action::Next));
+        assert!(!d.spots.iter().any(|(_, a)| *a == Action::Previous));
+        // il tasto avanti e pausa sta fra i due
+        let play = center(&d, Action::PlayPause);
+        assert!(play.0 < x);
+    }
+
+    #[test]
     fn il_menu_delle_tracce() {
         let mut ui = Ui::new(Aspetto::default(), Instant::now());
         let (audio, subtitles) = (["Italiano".to_owned(), "Inglese".to_owned()], ["Italiano".to_owned()]);
@@ -591,6 +708,9 @@ mod tests {
         let menu = d.menu.unwrap();
         assert!(menu[1] + menu[3] <= d.controls.unwrap()[1], "sopra la barra");
         assert!(texts(&d).contains(&t("Nessuno", "None").to_owned()));
+        // i sottotitoli non stanno sotto il menu aperto
+        let said = Status { subtitles: Some("Ciao"), ..status };
+        assert!(!texts(&draw(&ui, said, VIEW, true, &mut Estimate)).contains(&"Ciao".to_owned()));
     }
 
     #[test]

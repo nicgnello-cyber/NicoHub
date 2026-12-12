@@ -1381,9 +1381,30 @@ Il capitolo 7 ne tiene la memoria e i numeri.
           file senza indice (.ts) il salto chiede 1,5 s prima, e il punto
           esatto lo trova chi decodifica (prima finiva al fotogramma chiave
           dopo).
-        - [ ] Velocita', riprendere dov'eri, capitoli, la cartella come
-          playlist; aprire dal Finder (application:openURLs:) e con il
-          doppio clic su Windows; ricordare il volume.
+        - [x] La velocita' (velocita.rs): da 0,25 a 3, il video e l'audio
+          insieme, l'audio senza cambiare altezza (WSOLA, come SoundTouch:
+          pezzi di 40 ms sovrapposti di 8, spostati di al piu' 15 dove
+          somigliano); l'orologio va alla velocita', i pezzi d'audio la
+          portano con se'. - e + (comodi sulle tastiere italiane), [ e ]
+          come mpv, = o Backspace normale; accanto al tempo, e un messaggio.
+        - [x] La memoria (memoria.rs): il volume e dove si era arrivati in
+          ogni video (300 al piu', riconosciuti da percorso e misura; non i
+          primi 10 s ne' gli ultimi 15), in Nico/NicoVideo/memoria.json; si
+          riprende con un messaggio ("Home: dall'inizio").
+        - [x] I capitoli: tacche sulla barra del tempo, il nome sotto il
+          mouse, Pagina su e giu' (indietro, dopo 3 s si torna all'inizio
+          del capitolo, come i lettori di DVD).
+        - [x] La cartella come playlist (cartella.rs): il video prima e
+          quello dopo, in ordine naturale ("Episodio 2" prima di
+          "Episodio 10"), con N e P e i tasti accanto ad avanti e pausa.
+        - [x] I messaggi in alto (velocita', sottotitoli, audio, capitolo,
+          da dove si riprende), come l'OSD di mpv.
+        - [x] macOS: aprire dal Finder (application:openURLs:, finder.rs
+          come NicoReader) e i tipi di documento (video, audio, MKV, WebM)
+          nell'Info.plist, come "Alternativa" (non toglie il posto al
+          lettore del sistema).
+        - [ ] Windows: NicoVideo fra le app di "Apri con" (le chiavi in
+          HKCU\Software\Classes, da NicoHub quando la installa).
         - [ ] HDR verso SDR, deinterlacciamento, ridimensionamento migliore.
         - [ ] I flussi di rete (http, https, HLS).
         La copia dalla scheda in memoria costa qualcosa: piu' avanti si puo'

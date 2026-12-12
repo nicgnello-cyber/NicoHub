@@ -18,7 +18,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError, TrySendError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -32,6 +32,7 @@ use crate::orologio::Clock;
 use crate::ricampiona::Resampler;
 use crate::sottotitoli::{self, Cue, Cues};
 use crate::suono::{Chunk, Output, Sink};
+use crate::velocita::Stretch;
 
 /// Pacchetti in viaggio verso ogni decodificatore.
 const PACKETS: usize = 64;
@@ -39,6 +40,8 @@ const PACKETS: usize = 64;
 const PICTURES: usize = 3;
 /// L'audio decodificato in anticipo.
 const AUDIO_AHEAD: Duration = Duration::from_millis(500);
+/// Le velocita' possibili, dalla piu' lenta alla piu' veloce.
+pub const SPEEDS: std::ops::RangeInclusive<f64> = 0.25..=3.0;
 
 /// Perche' un file non si apre (le parole per dirlo le sceglie l'interfaccia).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,6 +175,9 @@ pub struct Player {
     cue_rx: Receiver<(i32, Cue)>,
     /// Le battute mostrate all'ultimo giro (per sapere quando cambiano).
     cues_shown: Vec<f64>,
+    /// La velocita' (1: normale), e la stessa per chi decodifica l'audio.
+    speed: f64,
+    shared_speed: Arc<AtomicU64>,
     quit: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
 }
@@ -248,6 +254,7 @@ impl Player {
             },
         };
         let quit = Arc::new(AtomicBool::new(false));
+        let shared_speed = Arc::new(AtomicU64::new(1.0f64.to_bits()));
         let mut threads = Vec::new();
         let (commands, command_rx) = mpsc::channel();
         // le tracce, e i sottotitoli da mostrare subito
@@ -291,8 +298,8 @@ impl Player {
             (Some(stream), Some(sink)) => {
                 let decoder = input.decoder(stream, None).map_err(other)?;
                 let (tx, rx) = mpsc::sync_channel(PACKETS);
-                let (sink, quit) = (sink.clone(), quit.clone());
-                let work = move || decode_audio(ff, decoder, stream, origin, rx, sink, quit);
+                let (sink, quit, speed) = (sink.clone(), quit.clone(), shared_speed.clone());
+                let work = move || decode_audio(ff, decoder, stream, origin, rx, sink, speed, quit);
                 threads.push(spawn("audio", work).map_err(other)?);
                 Some((stream.index, tx))
             }
@@ -324,9 +331,33 @@ impl Player {
             cues,
             cue_rx,
             cues_shown: Vec::new(),
+            speed: 1.0,
+            shared_speed,
             quit,
             threads,
         })
+    }
+
+    /// La velocita' (1: normale).
+    pub fn speed(&self) -> f64 {
+        self.speed
+    }
+
+    /// Un'altra velocita' (dentro SPEEDS): il video e l'audio insieme, e
+    /// l'audio senza cambiare altezza (velocita.rs).
+    pub fn set_speed(&mut self, speed: f64, now: Instant) {
+        let speed = speed.clamp(*SPEEDS.start(), *SPEEDS.end());
+        if (speed - self.speed).abs() < 1e-9 {
+            return;
+        }
+        self.speed = speed;
+        self.shared_speed.store(speed.to_bits(), Ordering::Relaxed);
+        self.clock.set_rate(speed, now);
+        // l'audio gia' in coda e' alla velocita' di prima: si rilegge da qui
+        if self.sink.is_some() {
+            let at = self.position(now);
+            self.seek(at, now);
+        }
     }
 
     /// Le tracce audio fra cui scegliere, per nome, e quella che si sente.
@@ -431,6 +462,29 @@ impl Player {
         if list.len() > 1 {
             self.choose_audio(on.map_or(0, |i| (i + 1) % list.len()), now);
         }
+    }
+
+    /// Il capitolo in cui si e' adesso (il suo indice in `info.chapters`).
+    pub fn chapter(&self, now: Instant) -> Option<usize> {
+        let at = self.position(now);
+        self.info.chapters.iter().rposition(|c| c.start <= at + 0.001)
+    }
+
+    /// Al capitolo dopo (`forward`) o a quello prima; se si e' gia' da un
+    /// po' dentro un capitolo, indietro si torna al suo inizio (come i
+    /// lettori di DVD). Torna il capitolo raggiunto.
+    pub fn jump_chapter(&mut self, forward: bool, now: Instant) -> Option<usize> {
+        let chapters = &self.info.chapters;
+        let at = self.position(now);
+        let target = match (forward, self.chapter(now)) {
+            (true, current) => current.map_or(0, |c| c + 1),
+            (false, Some(c)) if at - chapters[c].start > 3.0 => c,
+            (false, Some(c)) => c.saturating_sub(1),
+            (false, None) => return None,
+        };
+        let start = chapters.get(target)?.start;
+        self.seek(start, now);
+        Some(target)
     }
 
     /// Le battute da mostrare adesso.
@@ -1003,11 +1057,13 @@ fn decode_video(
 
 /// Chi decodifica l'audio: campioni all'uscita, nel suo formato, mai troppo
 /// avanti.
+#[allow(clippy::too_many_arguments)]
 fn decode_audio(
     ff: &'static Ffmpeg, mut decoder: Decoder, mut stream: Stream, origin: f64, packets: Receiver<PacketMsg>,
-    sink: Sink, quit: Arc<AtomicBool>,
+    sink: Sink, speed: Arc<AtomicU64>, quit: Arc<AtomicBool>,
 ) {
     let mut resampler = Resampler::new(ff, sink.format);
+    let mut stretch = Stretch::new(sink.format.channels as usize, sink.format.rate);
     let mut frame = Frame::new(ff);
     let (mut serial, mut from) = (0, None::<f64>);
     let mut next = 0.0;
@@ -1020,6 +1076,7 @@ fn decode_audio(
             }
             PacketMsg::Flush { serial: s, to } => {
                 decoder.flush();
+                stretch.reset();
                 (serial, from) = (s, Some(to));
                 continue;
             }
@@ -1055,6 +1112,9 @@ fn decode_audio(
                         time = time.max(to);
                         from = None;
                     }
+                    // alla velocita' scelta, senza cambiare altezza
+                    stretch.set_speed(f64::from_bits(speed.load(Ordering::Relaxed)));
+                    let Some((time, samples)) = stretch.process(&samples, time) else { continue };
                     // mai troppo avanti: si aspetta che l'uscita consumi
                     while sink.queued() > AUDIO_AHEAD && !quit.load(Ordering::Relaxed) {
                         std::thread::sleep(Duration::from_millis(10));
@@ -1062,7 +1122,7 @@ fn decode_audio(
                     if quit.load(Ordering::Relaxed) {
                         return;
                     }
-                    sink.push(Chunk { serial, time, samples });
+                    sink.push(Chunk { serial, time, speed: stretch.speed(), samples });
                 }
                 Ok(Got::Hungry) => break,
                 Ok(Got::Done) => {
@@ -1162,6 +1222,25 @@ mod tests {
         until(&mut p, half, |p, t| t.changed && p.picture().is_some());
         let time = p.picture().unwrap().time;
         assert!((1.5..1.54).contains(&time), "il salto dove si e' chiesto: {time}");
+    }
+
+    #[test]
+    fn al_doppio_della_velocita() {
+        let Some(_) = crate::ffmpeg::tests::ffmpeg() else { return };
+        let t0 = Instant::now();
+        let mut p = Player::open(&sample("prova.mp4"), Sound::Off).unwrap();
+        until(&mut p, t0, |p, _| p.picture().is_some());
+        p.set_speed(2.0, t0);
+        assert_eq!(p.speed(), 2.0);
+        p.play(true, t0);
+        // mezzo secondo vero: un secondo di video
+        let half = t0 + Duration::from_millis(500);
+        until(&mut p, half, |p, _| p.picture().is_some_and(|f| f.time >= 0.999));
+        assert!((p.picture().unwrap().time - 1.0).abs() < 0.001);
+        assert!((p.position(half) - 1.0).abs() < 1e-6);
+        // fuori dai limiti: al limite
+        p.set_speed(10.0, half);
+        assert_eq!(p.speed(), *SPEEDS.end());
     }
 
     #[test]
@@ -1270,6 +1349,26 @@ mod tests {
         p.choose_audio(1, now);
         assert_eq!(p.audio_tracks().1, Some(1));
         until(&mut p, now, |_, _| sink.queued() > Duration::ZERO);
+    }
+
+    #[test]
+    fn i_capitoli() {
+        let Some(_) = crate::ffmpeg::tests::ffmpeg() else { return };
+        let now = Instant::now();
+        let mut p = Player::open(&sample("prova-tracce.mkv"), Sound::Off).unwrap();
+        // a 0 e 1 s nel file, che comincia a 0,007 (l'Opus): si contano da li'
+        let titles: Vec<_> = p.info.chapters.iter().map(|c| c.title.clone().unwrap()).collect();
+        assert_eq!(titles, ["Inizio", "La fine"]);
+        let second = p.info.chapters[1].start;
+        assert!((second - 1.0).abs() < 0.01, "{second}");
+        assert_eq!(p.chapter(now), Some(0));
+        assert_eq!(p.jump_chapter(true, now), Some(1));
+        assert!((p.position(now) - second).abs() < 1e-9);
+        assert_eq!(p.jump_chapter(true, now), None, "dopo l'ultimo non c'e' niente");
+        // indietro: dall'inizio di un capitolo, a quello prima
+        assert_eq!(p.jump_chapter(false, now), Some(0));
+        assert_eq!(p.position(now), 0.0);
+        assert_eq!(p.chapter(now), Some(0));
     }
 
     #[test]

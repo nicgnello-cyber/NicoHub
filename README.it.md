@@ -45,7 +45,12 @@ cambiano il volume, F o un doppio clic lo schermo intero, e un video si apre
 trascinandolo nella finestra. I sottotitoli: quelli dentro il file (a testo, e
 le immagini dei Blu-ray e dei DVD) e i file .srt, .ass e .vtt accanto al video,
 o trascinati nella finestra; V li fa girare e B le tracce audio, o si scelgono
-dal menu accanto al volume.
+dal menu accanto al volume. - e + (o [ e ]) cambiano la velocita' senza
+cambiare l'altezza del suono, = o Backspace la riportano normale; Pagina su e
+Pagina giu' saltano fra i capitoli (segnati sulla barra del tempo); N e P
+aprono il video dopo e quello prima nella stessa cartella. NicoVideo ricorda il
+volume e dove si era arrivati in ogni video, e riprende da li' (Home
+ricomincia).
 
 | Sistema | NicoHub |
 |---|---|

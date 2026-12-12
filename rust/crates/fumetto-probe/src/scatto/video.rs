@@ -13,13 +13,15 @@ use std::time::{Duration, Instant};
 
 use fumetto_render::{OFFSCREEN_FORMAT, Overlay, Pass, Renderer, wgpu};
 use nico_aspetto::Aspetto;
+use nico_aspetto::lingua::t;
 use nicovideo::ffmpeg::AVPixelFormat;
 use nicovideo::fotogramma::{Picture, Scaler, convert};
+use nicovideo::media::Chapter;
 use nicovideo::media::first_frame;
 use nicovideo::motore::{OpenError, Player, Sound, Trouble};
 use nicovideo::schermo::Screen;
 use nicovideo::sottotitoli::{Bitmap, language_name};
-use nicovideo::stato::{Action, Ui};
+use nicovideo::stato::{Action, Ui, speed_text};
 use nicovideo::ui::{self, Status, Tracks, View};
 
 /// Un sottotitolo a immagini finto, come quelli dei Blu-ray: una fascia
@@ -191,6 +193,21 @@ pub fn video(out: &Path, size: (u32, u32), scale: f32, power: wgpu::PowerPrefere
     u.hover = Some(Action::Subtitles(Some(1)));
     let open = Status { tracks: Some(tracks), subtitles: Some(said), ..paused };
     studio.shot("video-tracce", &u, open, true)?;
+    // una cartella di episodi, a una volta e mezza, con i capitoli: il mouse
+    // sulla barra dice il tempo e il capitolo; in alto il messaggio
+    let chapters = [
+        Chapter { start: 0.0, title: Some("Prologo".into()) },
+        Chapter { start: 0.6, title: Some("Il porto".into()) },
+        Chapter { start: 1.4, title: Some("Titoli di coda".into()) },
+    ];
+    let said = format!("{} {}", t("Velocità", "Speed"), speed_text(1.5));
+    let rich = Status { speed: 1.5, chapters: &chapters, neighbours: (true, true), message: Some(&said), ..playing };
+    let mut u = ui(now);
+    let view = studio.view(&u);
+    let bar = ui::draw(&u, rich, view, true, &mut studio.overlay).seek.ok_or("la barra del tempo")?;
+    u.hover = Some(Action::Seek);
+    u.mouse = Some((bar[0] + bar[2] * 0.4, bar[1] + bar[3] / 2.0));
+    studio.shot("video-capitoli", &u, rich, true)?;
     // a immagini (Blu-ray, DVD): sulla tela del video, con la trasparenza
     let image = subtitle_image(320, 180);
     studio.screen.set_images(&studio.device, &studio.queue, &[&image]);

@@ -17,17 +17,23 @@ pub struct Clock {
     base: f64,
     at: Instant,
     running: bool,
+    /// Secondi di video per secondo vero (la velocita').
+    rate: f64,
 }
 
 impl Clock {
     /// Fermo all'inizio.
     pub fn new(now: Instant) -> Clock {
-        Clock { base: 0.0, at: now, running: false }
+        Clock { base: 0.0, at: now, running: false, rate: 1.0 }
     }
 
     /// Il tempo del video in `now`, in secondi.
     pub fn time(&self, now: Instant) -> f64 {
-        if self.running { self.base + now.saturating_duration_since(self.at).as_secs_f64() } else { self.base }
+        if self.running {
+            self.base + now.saturating_duration_since(self.at).as_secs_f64() * self.rate
+        } else {
+            self.base
+        }
     }
 
     pub fn running(&self) -> bool {
@@ -38,6 +44,13 @@ impl Clock {
     pub fn set(&mut self, time: f64, now: Instant) {
         self.base = time;
         self.at = now;
+    }
+
+    /// Un'altra velocita', dal tempo in cui e'.
+    pub fn set_rate(&mut self, rate: f64, now: Instant) {
+        self.base = self.time(now);
+        self.at = now;
+        self.rate = rate;
     }
 
     /// Parte o si ferma, dal tempo in cui e'.
@@ -61,7 +74,7 @@ impl Clock {
 
     /// Quando l'orologio arriva a `time` (se va); subito se e' gia' passato.
     pub fn when(&self, time: f64, now: Instant) -> Option<Instant> {
-        self.running.then(|| now + Duration::from_secs_f64((time - self.time(now)).clamp(0.0, 3600.0)))
+        self.running.then(|| now + Duration::from_secs_f64(((time - self.time(now)) / self.rate).clamp(0.0, 3600.0)))
     }
 }
 
@@ -100,6 +113,16 @@ mod tests {
         // l'audio e' un secondo avanti (un salto): subito
         c.follow(2.5, t0 + ms(1000));
         assert!((c.time(t0 + ms(1000)) - 2.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_un_altra_velocita() {
+        let t0 = Instant::now();
+        let mut c = Clock::new(t0);
+        c.run(true, t0);
+        c.set_rate(2.0, t0 + ms(1000));
+        assert!((c.time(t0 + ms(1500)) - 2.0).abs() < 1e-9, "un secondo, poi mezzo al doppio");
+        assert_eq!(c.when(2.5, t0 + ms(1500)), Some(t0 + ms(1750)), "mezzo secondo di video: un quarto vero");
     }
 
     #[test]

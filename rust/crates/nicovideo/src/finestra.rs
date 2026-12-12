@@ -16,10 +16,12 @@ use std::time::{Duration, Instant};
 use fumetto_render::{Gpu, Overlay, wgpu};
 use nico_aspetto::Aspetto;
 use nico_aspetto::lingua::t;
+use nicovideo::cartella::{self, EXTENSIONS};
+use nicovideo::memoria::Memoria;
 use nicovideo::motore::{OpenError, Player, Sound, Trouble};
 use nicovideo::schermo::Screen;
 use nicovideo::sottotitoli::{Bitmap, Content};
-use nicovideo::stato::{Action, Drag, Ui, VOLUME_STEP};
+use nicovideo::stato::{Action, Drag, SPEED_STEP, Ui, VOLUME_STEP, clock_text, speed_text};
 use nicovideo::ui::{self, Drawn, Status, Tracks, View, fraction};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -35,11 +37,6 @@ const BIG_STEP: f64 = 10.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// I formati che si propongono aprendo un video.
-const EXTENSIONS: &[&str] = &[
-    "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "asf", "flv", "ts", "m2ts", "mts", "mpg", "mpeg", "vob", "ogv",
-    "3gp", "mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "wma",
-];
-
 /// I file di sottotitoli: aperti mentre c'e' un video, vanno con lui.
 const SUBTITLES: &[&str] = &["srt", "vtt", "ass", "ssa"];
 
@@ -55,6 +52,13 @@ struct Gfx {
     gpu: Gpu,
     overlay: Overlay,
     screen: Screen,
+}
+
+/// Cosa sveglia l'app da fuori: i file aperti dal Finder (macOS).
+#[derive(Debug)]
+pub enum UserEvent {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Finder,
 }
 
 pub struct VideoApp {
@@ -76,6 +80,13 @@ pub struct VideoApp {
     /// I sottotitoli a immagini sulla scheda video (l'inizio delle loro
     /// battute): si ricaricano solo quando cambiano.
     images: Vec<f64>,
+    /// Il video prima e quello dopo nella cartella di quello aperto (o che
+    /// non si e' aperto: si puo' passare oltre).
+    neighbours: (Option<PathBuf>, Option<PathBuf>),
+    /// Cosa si ricorda da una volta all'altra (il volume, dove si era
+    /// arrivati), e dove sta.
+    memory: Memoria,
+    memory_path: Option<PathBuf>,
 }
 
 impl VideoApp {
@@ -83,14 +94,22 @@ impl VideoApp {
         let look = Aspetto::path();
         let chosen = look.as_deref().and_then(Aspetto::load).unwrap_or_default();
         nico_stile::set_theme(chosen.theme);
+        let memory_path = Memoria::path();
+        let memory = memory_path.as_deref().map(Memoria::load).unwrap_or_default();
+        let mut ui = Ui::new(chosen, Instant::now());
+        ui.volume = memory.volume.unwrap_or(1.0).clamp(0.0, 1.0);
+        ui.muted = memory.muted;
         VideoApp {
             gfx: None,
-            ui: Ui::new(chosen, Instant::now()),
+            ui,
             player: None,
             problem: None,
             first,
             look,
             images: Vec::new(),
+            neighbours: (None, None),
+            memory,
+            memory_path,
             drawn: None,
             cursor: (0.0, 0.0),
             modifiers: ModifiersState::empty(),
@@ -111,8 +130,25 @@ impl VideoApp {
     }
 
     /// Apre `path` e parte.
+    /// Si ricorda dove si e' arrivati nel video aperto, e il volume, e lo si
+    /// scrive.
+    fn remember(&mut self) {
+        let now = Instant::now();
+        if let Some(p) = &self.player {
+            self.memory.remember(&p.path, p.position(now), p.info.duration);
+        }
+        self.memory.volume = Some(self.ui.volume);
+        self.memory.muted = self.ui.muted;
+        if let Some(path) = &self.memory_path
+            && let Err(e) = self.memory.save(path)
+        {
+            eprintln!("NicoVideo: memoria {}: {e}", path.display());
+        }
+    }
+
     fn open(&mut self, path: &Path) {
         let now = Instant::now();
+        self.remember();
         self.player = None;
         self.ui.menu = false;
         self.images.clear();
@@ -122,6 +158,14 @@ impl VideoApp {
         match Player::open(path, Sound::Device) {
             Ok(mut player) => {
                 player.set_volume(self.ui.gain());
+                // da dove lo si era lasciato
+                if let Some(at) = self.memory.resume(path) {
+                    player.seek(at, now);
+                    let long = player.info.duration.is_some_and(|d| d >= 3600.0);
+                    let from = clock_text(at, long);
+                    let hint = t("Ripreso da {} · Home: dall'inizio", "Resumed at {} · Home: from the start");
+                    self.ui.say(hint.replace("{}", &from), now);
+                }
                 player.play(true, now);
                 self.problem = None;
                 self.player = Some(player);
@@ -131,6 +175,7 @@ impl VideoApp {
                 self.problem = Some(e);
             }
         }
+        self.neighbours = (cartella::neighbour(path, false), cartella::neighbour(path, true));
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if let Some(g) = &self.gfx {
             g.window.set_title(&format!("{name} \u{2014} NicoVideo"));
@@ -153,6 +198,22 @@ impl VideoApp {
         }
         if let Some(path) = dialog.pick_file() {
             self.take(&path);
+        }
+    }
+
+    /// I file aperti dal Finder (macOS): il primo video, e i sottotitoli che
+    /// vanno con lui.
+    fn take_from_finder(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            let files = crate::finder::take();
+            let (subtitles, videos): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| is_subtitles(f));
+            if let Some(video) = videos.first() {
+                self.open(video);
+            }
+            for file in subtitles {
+                self.take(&file);
+            }
         }
     }
 
@@ -205,6 +266,40 @@ impl VideoApp {
         self.apply_volume();
     }
 
+    /// Il video dopo (`forward`) o prima nella cartella, se c'e'.
+    fn neighbour(&mut self, forward: bool) {
+        let next = if forward { &self.neighbours.1 } else { &self.neighbours.0 };
+        if let Some(path) = next.clone() {
+            self.open(&path);
+        }
+    }
+
+    /// Al capitolo dopo o prima, detto in alto.
+    fn jump_chapter(&mut self, forward: bool) {
+        let now = Instant::now();
+        if let Some(p) = &mut self.player
+            && let Some(i) = p.jump_chapter(forward, now)
+        {
+            let n = format!("{} {}", t("Capitolo", "Chapter"), i + 1);
+            let text = match &p.info.chapters[i].title {
+                Some(title) => format!("{n}: {title}"),
+                None => n,
+            };
+            self.ui.say(text, now);
+        }
+        self.request_redraw();
+    }
+
+    /// Un'altra velocita', detta in alto.
+    fn change_speed(&mut self, to: impl FnOnce(f64) -> f64) {
+        let now = Instant::now();
+        if let Some(p) = &mut self.player {
+            p.set_speed(to(p.speed()), now);
+            self.ui.say(format!("{} {}", t("Velocità", "Speed"), speed_text(p.speed())), now);
+        }
+        self.request_redraw();
+    }
+
     fn change_volume(&mut self, delta: f32) {
         self.ui.change_volume(delta);
         self.ui.moved(Instant::now());
@@ -236,6 +331,8 @@ impl VideoApp {
                 self.apply_volume();
             }
             Action::Fullscreen => self.toggle_fullscreen(),
+            Action::Previous => self.neighbour(false),
+            Action::Next => self.neighbour(true),
             Action::Tracks => self.ui.menu = !self.ui.menu,
             Action::Audio(i) => {
                 self.ui.menu = false;
@@ -311,6 +408,10 @@ impl VideoApp {
             Key::Named(NamedKey::ArrowUp) => self.change_volume(VOLUME_STEP),
             Key::Named(NamedKey::ArrowDown) => self.change_volume(-VOLUME_STEP),
             Key::Named(NamedKey::Home) => self.seek_by(-f64::MAX),
+            Key::Named(NamedKey::Backspace) => self.change_speed(|_| 1.0),
+            // i capitoli, come nei lettori di DVD
+            Key::Named(NamedKey::PageDown) => self.jump_chapter(true),
+            Key::Named(NamedKey::PageUp) => self.jump_chapter(false),
             Key::Named(NamedKey::Escape) if self.ui.menu => {
                 self.ui.menu = false;
                 self.request_redraw();
@@ -318,22 +419,42 @@ impl VideoApp {
             Key::Named(NamedKey::Escape) if self.ui.fullscreen => self.toggle_fullscreen(),
             Key::Character(c) => match c.to_lowercase().as_str() {
                 "o" if command => self.choose(),
-                "q" | "w" if command => event_loop.exit(),
+                "q" | "w" if command => {
+                    self.remember();
+                    event_loop.exit();
+                }
                 "k" => self.toggle_play(),
                 "l" => self.seek_by(BIG_STEP),
                 "j" => self.seek_by(-BIG_STEP),
                 "m" => self.act(Action::Mute),
+                // il video dopo e quello prima nella cartella, come in VLC
+                "n" => self.neighbour(true),
+                "p" => self.neighbour(false),
                 "f" => self.toggle_fullscreen(),
+                // la velocita': [ e ] come mpv, - e + come VLC (piu' comodi
+                // sulle tastiere italiane), = torna normale
+                "[" | "-" => self.change_speed(|v| v - SPEED_STEP),
+                "]" | "+" => self.change_speed(|v| v + SPEED_STEP),
+                "=" => self.change_speed(|_| 1.0),
                 // come in VLC: V i sottotitoli, B la traccia audio, in giro
                 "v" => {
+                    let now = Instant::now();
                     if let Some(p) = &mut self.player {
-                        p.next_subtitles(Instant::now());
+                        p.next_subtitles(now);
+                        let (list, on) = p.subtitle_tracks();
+                        let name = on.and_then(|i| list.get(i).cloned()).unwrap_or_else(|| t("nessuno", "none").into());
+                        self.ui.say(format!("{}: {name}", t("Sottotitoli", "Subtitles")), now);
                     }
                     self.request_redraw();
                 }
                 "b" => {
+                    let now = Instant::now();
                     if let Some(p) = &mut self.player {
-                        p.next_audio(Instant::now());
+                        p.next_audio(now);
+                        let (list, on) = p.audio_tracks();
+                        if let Some(name) = on.and_then(|i| list.get(i)) {
+                            self.ui.say(format!("{}: {name}", t("Audio", "Audio")), now);
+                        }
                     }
                     self.request_redraw();
                 }
@@ -376,7 +497,11 @@ impl VideoApp {
         {
             g.screen.upload(&g.gpu.device, &g.gpu.queue, pic);
         }
-        self.wake = tick.wake;
+        // anche quando sparisce il messaggio in alto
+        self.wake = match (tick.wake, self.ui.message_until(now)) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         let size = (g.config.width, g.config.height);
         let view = View { size: (size.0 as f32, size.1 as f32), scale };
         let title = self.player.as_ref().map(|p| {
@@ -425,6 +550,10 @@ impl VideoApp {
                 subtitles: &subtitles,
                 subtitles_on,
             }),
+            speed: self.player.as_ref().map_or(1.0, Player::speed),
+            message: self.ui.message(now),
+            chapters: self.player.as_ref().map_or(&[][..], |p| &p.info.chapters),
+            neighbours: (self.neighbours.0.is_some(), self.neighbours.1.is_some()),
         };
         let over = self.drawn.as_ref().is_some_and(|d| d.over_controls(self.cursor.0, self.cursor.1));
         let controls = self.ui.controls(status.playing, over, now);
@@ -495,7 +624,14 @@ fn gfx(window: Arc<Window>) -> Result<Gfx, String> {
     Ok(Gfx { window, surface, config, gpu, overlay, screen })
 }
 
-impl ApplicationHandler for VideoApp {
+impl ApplicationHandler<UserEvent> for VideoApp {
+    /// I video aperti dal Finder mentre NicoVideo gira (macOS).
+    fn user_event(&mut self, _: &ActiveEventLoop, event: UserEvent) {
+        match event {
+            UserEvent::Finder => self.take_from_finder(),
+        }
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.gfx.is_some() {
             return;
@@ -521,6 +657,9 @@ impl ApplicationHandler for VideoApp {
             self.problem = Some(OpenError::new(Trouble::NoFfmpeg, e));
         } else if let Some(path) = self.first.take() {
             self.open(&path);
+        } else {
+            // macOS: quelli arrivati dal Finder prima della finestra
+            self.take_from_finder();
         }
         self.request_redraw();
     }
@@ -533,7 +672,10 @@ impl ApplicationHandler for VideoApp {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                self.remember();
+                event_loop.exit();
+            }
             WindowEvent::Resized(size) => {
                 if let Some(g) = &mut self.gfx {
                     g.config.width = size.width.max(1);

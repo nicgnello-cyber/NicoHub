@@ -45,7 +45,12 @@ change the volume, F or a double click goes full screen, and a video opens
 by dropping it on the window. Subtitles: those inside the file (text, and the
 images of Blu-rays and DVDs) and the .srt, .ass and .vtt files next to the
 video, or dropped on the window; V cycles through them and B through the
-audio tracks, or pick them from the menu next to the volume.
+audio tracks, or pick them from the menu next to the volume. - and + (or [
+and ]) change the speed without changing the pitch, = or Backspace bring it
+back to normal; Page Up and Page Down jump between chapters (marked on the
+time bar); N and P open the next and previous video in the same folder.
+NicoVideo remembers the volume and where you left each video, and resumes
+from there (Home starts over).
 
 | System | NicoHub |
 |---|---|

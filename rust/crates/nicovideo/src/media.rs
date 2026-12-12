@@ -21,6 +21,16 @@ pub struct Info {
     pub audio: Option<AudioInfo>,
     /// Il titolo scritto nel file, se c'e'.
     pub title: Option<String>,
+    /// I capitoli, in ordine.
+    pub chapters: Vec<Chapter>,
+}
+
+/// Un capitolo: da quando (in secondi dall'inizio del file) e come si
+/// chiama, se lo dice.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chapter {
+    pub start: f64,
+    pub title: Option<String>,
 }
 
 /// Di che tipo e' una traccia fra cui scegliere.
@@ -126,6 +136,25 @@ impl Input {
             return Err(AvError::new(ff, err));
         }
         Ok(input)
+    }
+
+    /// I capitoli del file, in ordine, dall'inizio del file.
+    pub fn chapters(&self) -> Vec<Chapter> {
+        let origin = self.start();
+        // SAFETY: contesto aperto; nb_chapters capitoli validi
+        let mut chapters: Vec<Chapter> = unsafe {
+            let ctx = &*self.ctx;
+            (0..ctx.nb_chapters as usize)
+                .filter_map(|i| {
+                    let c = &**ctx.chapters.add(i);
+                    let start = seconds(c.start, c.time_base)?;
+                    let title = dict(self.ff, c.metadata, c"title").filter(|t| !t.trim().is_empty());
+                    Some(Chapter { start: (start - origin).max(0.0), title })
+                })
+                .collect()
+        };
+        chapters.sort_by(|a, b| a.start.total_cmp(&b.start));
+        chapters
     }
 
     /// Il file ha l'indice dei fotogrammi chiave (MP4, MKV, AVI: si salta
@@ -249,7 +278,7 @@ impl Input {
                 }
             });
             let title = dict(ff, (*self.ctx).metadata, c"title").filter(|t| !t.trim().is_empty());
-            Info { duration, video, audio, title }
+            Info { duration, video, audio, title, chapters: self.chapters() }
         }
     }
 

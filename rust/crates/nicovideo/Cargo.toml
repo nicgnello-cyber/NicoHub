@@ -10,6 +10,8 @@ license.workspace = true
 bytemuck = { version = "1.25.2", features = ["derive"] }
 # il suono: WASAPI su Windows, CoreAudio su macOS, ALSA su Linux
 cpal = "0.18.2"
+# la memoria (il volume, dove si era arrivati): un JSON nella cartella delle app Nico
+dirs = "7.0.0"
 fumetto-render = { path = "../fumetto-render" }
 # FFmpeg si carica mentre gira, dalle sue librerie accanto all'eseguibile
 libloading = "0.8.9"
@@ -17,6 +19,8 @@ nico-aspetto = { path = "../nico-aspetto" }
 nico-stile = { path = "../nico-stile" }
 pollster = "1.0.1"
 rfd = "0.17.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
 winit = "0.30"
 
 # AV1 col processore: dav1d riscritto in Rust, come per le pagine AVIF di
@@ -28,6 +32,11 @@ rav1d = { version = "1.1.0", default-features = false, features = ["asm", "bitde
 
 [target.'cfg(target_arch = "aarch64")'.dependencies]
 rav1d = { version = "1.1.0", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+
+# macOS: i video aperti dal Finder (application:openURLs:, vedi finder.rs)
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSURL"] }
 
 [build-dependencies]
 winresource = { version = "0.1.31", default-features = false }

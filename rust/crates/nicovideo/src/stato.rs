@@ -13,6 +13,12 @@ pub const HIDE: Duration = Duration::from_millis(2500);
 /// Di quanto cambia il volume con le frecce.
 pub const VOLUME_STEP: f32 = 0.05;
 
+/// Di quanto cambia la velocita' con [ e ].
+pub const SPEED_STEP: f64 = 0.25;
+
+/// Quanto resta a schermo un messaggio (la velocita', la traccia scelta...).
+pub const MESSAGE: Duration = Duration::from_millis(1800);
+
 /// Cio' che si fa con un clic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -26,6 +32,9 @@ pub enum Action {
     /// La barra del volume.
     Volume,
     Fullscreen,
+    /// Il video prima, o quello dopo, nella stessa cartella.
+    Previous,
+    Next,
     /// Apre (o chiude) il menu delle tracce: audio e sottotitoli.
     Tracks,
     /// La traccia audio n.
@@ -53,6 +62,8 @@ pub struct Ui {
     pub fullscreen: bool,
     /// Il menu delle tracce e' aperto.
     pub menu: bool,
+    /// Un messaggio in alto, e fino a quando.
+    message: Option<(String, Instant)>,
     /// L'ultima volta che il mouse si e' mosso.
     moved: Instant,
 }
@@ -68,6 +79,7 @@ impl Ui {
             drag: None,
             fullscreen: false,
             menu: false,
+            message: None,
             moved: now,
         }
     }
@@ -100,6 +112,30 @@ impl Ui {
     pub fn hide_at(&self) -> Instant {
         self.moved + HIDE
     }
+
+    /// Un messaggio in alto, per poco (prende il posto di quello di prima).
+    pub fn say(&mut self, text: impl Into<String>, now: Instant) {
+        self.message = Some((text.into(), now + MESSAGE));
+    }
+
+    /// Il messaggio da mostrare in `now`, se c'e'.
+    pub fn message(&self, now: Instant) -> Option<&str> {
+        self.message.as_ref().filter(|(_, until)| now < *until).map(|(text, _)| text.as_str())
+    }
+
+    /// Quando sparisce il messaggio (per ridisegnare allora).
+    pub fn message_until(&self, now: Instant) -> Option<Instant> {
+        self.message.as_ref().map(|(_, until)| *until).filter(|until| now < *until)
+    }
+}
+
+/// Una velocita' come si legge: "1,5×" (o "1.5×" in inglese), senza zeri
+/// in fondo.
+pub fn speed_text(speed: f64) -> String {
+    let text = format!("{speed:.2}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    let text = if nico_aspetto::lingua::italian() { text.replace('.', ",") } else { text.to_owned() };
+    format!("{text}×")
 }
 
 /// Un tempo come si legge: "4:05", o "1:02:03" da un'ora in su (`long`:
@@ -113,6 +149,22 @@ pub fn clock_text(seconds: f64, long: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn la_velocita_e_i_messaggi() {
+        let dot = |s: String| s.replace(',', ".");
+        assert_eq!(dot(speed_text(1.5)), "1.5×");
+        assert_eq!(dot(speed_text(0.25)), "0.25×");
+        assert_eq!(speed_text(2.0), "2×");
+        let now = Instant::now();
+        let mut ui = Ui::new(Aspetto::default(), now);
+        assert_eq!(ui.message(now), None);
+        ui.say("Velocità 2×", now);
+        assert_eq!(ui.message(now + Duration::from_millis(500)), Some("Velocità 2×"));
+        assert_eq!(ui.message_until(now), Some(now + MESSAGE));
+        assert_eq!(ui.message(now + MESSAGE), None, "poi sparisce");
+        assert_eq!(ui.message_until(now + MESSAGE), None);
+    }
 
     #[test]
     fn i_tempi_come_si_leggono() {

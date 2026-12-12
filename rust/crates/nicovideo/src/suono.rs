@@ -20,6 +20,8 @@ pub struct Chunk {
     pub serial: u64,
     /// Il tempo del primo campione, nel video.
     pub time: f64,
+    /// Secondi di video per secondo che si sente (la velocita').
+    pub speed: f64,
     pub samples: Vec<f32>,
 }
 
@@ -32,8 +34,8 @@ struct Shared {
     paused: bool,
     /// Guadagno, da 0 a 1.
     gain: f32,
-    /// L'istante del video che si sente in `.1`.
-    heard: Option<(f64, Instant)>,
+    /// L'istante del video che si sente in `.1`, e la velocita' a cui va.
+    heard: Option<(f64, Instant, f64)>,
     /// Pezzi finiti: non ne arriveranno altri (fino al prossimo salto).
     done: bool,
 }
@@ -125,7 +127,7 @@ fn fill<T: SizedSample + FromSample<f32>>(
             s.pos = 0;
         }
         if let Some(c) = s.chunks.front() {
-            s.heard = Some((c.time + (s.pos / channels) as f64 / rate, heard_at));
+            s.heard = Some((c.time + (s.pos / channels) as f64 / rate * c.speed, heard_at, c.speed));
         }
         while written < out.len() {
             let Some(c) = s.chunks.front() else { break };
@@ -209,13 +211,14 @@ impl Sink {
     /// l'ultima volta che l'uscita ha preso campioni e' recente).
     pub fn heard(&self, now: Instant) -> Option<f64> {
         let s = lock(&self.shared);
-        let (time, at) = s.heard?;
+        let (time, at, speed) = s.heard?;
         let late = now.checked_duration_since(at).unwrap_or_default();
         // l'uscita non chiede piu' (finito, o in pausa da poco): non conta
         if late > Duration::from_millis(200) || s.paused {
             return None;
         }
-        Some(if now >= at { time + late.as_secs_f64() } else { time - at.duration_since(now).as_secs_f64() })
+        let since = if now >= at { late.as_secs_f64() } else { -at.duration_since(now).as_secs_f64() };
+        Some(time + since * speed)
     }
 }
 
@@ -240,7 +243,7 @@ pub(crate) mod tests {
         let now = Instant::now();
         let s = sink(1000, 2);
         s.pause(false);
-        s.push(Chunk { serial: 0, time: 5.0, samples: vec![0.5; 200] });
+        s.push(Chunk { serial: 0, time: 5.0, speed: 1.0, samples: vec![0.5; 200] });
         assert_eq!(s.queued(), Duration::from_millis(100), "100 campioni per canale a 1000 al secondo");
         assert_eq!(pull(&s, 50, now), vec![0.5; 50]);
         // 25 campioni per canale gia' usciti: il prossimo e' a 5,025 s
@@ -254,15 +257,31 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn al_doppio_il_video_va_al_doppio_di_quello_che_si_sente() {
+        let now = Instant::now();
+        let s = sink(1000, 1);
+        s.pause(false);
+        s.push(Chunk { serial: 0, time: 5.0, speed: 2.0, samples: vec![0.5; 100] });
+        // 25 campioni usciti (25 ms veri): 50 ms di video
+        let _ = pull(&s, 25, now);
+        let _ = pull(&s, 1, now);
+        let heard = s.heard(now).unwrap();
+        assert!((heard - 5.05).abs() < 1e-9, "{heard}");
+        // e fra 10 ms veri, 20 di video
+        let later = s.heard(now + Duration::from_millis(10)).unwrap();
+        assert!((later - 5.07).abs() < 1e-9, "{later}");
+    }
+
+    #[test]
     fn dopo_un_salto_i_pezzi_vecchi_si_buttano() {
         let now = Instant::now();
         let s = sink(1000, 1);
         s.pause(false);
-        s.push(Chunk { serial: 0, time: 0.0, samples: vec![0.1; 10] });
+        s.push(Chunk { serial: 0, time: 0.0, speed: 1.0, samples: vec![0.1; 10] });
         s.flush(1);
-        s.push(Chunk { serial: 0, time: 0.0, samples: vec![0.1; 10] });
+        s.push(Chunk { serial: 0, time: 0.0, speed: 1.0, samples: vec![0.1; 10] });
         assert_eq!(s.queued(), Duration::ZERO, "del turno vecchio: non entra");
-        s.push(Chunk { serial: 1, time: 30.0, samples: vec![0.2; 10] });
+        s.push(Chunk { serial: 1, time: 30.0, speed: 1.0, samples: vec![0.2; 10] });
         assert_eq!(pull(&s, 10, now), vec![0.2; 10]);
         assert!(!s.drained(), "non e' finito");
         s.finish(0);
@@ -275,7 +294,7 @@ pub(crate) mod tests {
     fn pausa_e_volume() {
         let now = Instant::now();
         let s = sink(1000, 1);
-        s.push(Chunk { serial: 0, time: 0.0, samples: vec![1.0; 10] });
+        s.push(Chunk { serial: 0, time: 0.0, speed: 1.0, samples: vec![1.0; 10] });
         assert_eq!(pull(&s, 4, now), vec![0.0; 4], "in pausa: silenzio");
         assert_eq!(s.heard(now), None);
         s.pause(false);
